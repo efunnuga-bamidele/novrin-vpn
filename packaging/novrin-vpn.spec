@@ -100,5 +100,8 @@ done
 %{plasmoiddir}/contents/ui/kit/StatTile.qml
 
 %changelog
+* Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.0-1
+- Quick Connect reconnects the last country used (reconnect-last on|off, connect last)
+
 * Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.0.0-1
 - First package: the files the Novrin OS image installs, at the same paths
