@@ -1,6 +1,6 @@
-// Aevora app kit: the window's deep gradient with two soft glows of the accent colour. Made from
+// Novrin app kit: the window's deep gradient with two soft glows of the accent colour. Made from
 // the theme's background colour, so it is deep in dark looks and airy in light ones.
-// Original Aevora work.
+// Original Novrin work.
 import QtQuick
 import QtQuick.Shapes
 import org.kde.kirigami as Kirigami

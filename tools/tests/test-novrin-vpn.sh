@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Acceptance cases for Aevora VPN: the aevora-vpn command, its kill switch root helper, the open
+# Acceptance cases for Novrin VPN: the novrin-vpn command, its kill switch root helper, the open
 # Wi-Fi dispatcher, the polkit rule and the build wiring, with stand-ins for nordvpn, nmcli,
 # pkexec, getent, nft and shred.
-# Usage: bash tools/tests/test-aevora-vpn.sh
+# Usage: bash tools/tests/test-novrin-vpn.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RUNTIME="${HERE}/../../desktop/shell/runtime"
 BUILD="${HERE}/../../desktop/image/build_files/build.sh"
-CLI="${RUNTIME}/bin/aevora-vpn"
-HELPER="${RUNTIME}/libexec/aevora-vpn-killswitch"
-DISPATCHER="${RUNTIME}/networkmanager/61-aevora-vpn-untrusted"
+CLI="${RUNTIME}/bin/novrin-vpn"
+HELPER="${RUNTIME}/libexec/novrin-vpn-killswitch"
+DISPATCHER="${RUNTIME}/networkmanager/61-novrin-vpn-untrusted"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 pass=0; fail=0
@@ -55,7 +55,7 @@ esac
 exit 0
 BODY
 fake pkexec <<'BODY'
-[[ "$1" == /usr/libexec/aevora-vpn-killswitch ]] || exit 127
+[[ "$1" == /usr/libexec/novrin-vpn-killswitch ]] || exit 127
 shift; exec bash "${HELPER_SRC}" "$@"
 BODY
 fake getent <<'BODY'
@@ -83,7 +83,7 @@ cp "${STATE}/curl-body" "${out}"
 BODY
 R="${WORK}/root"
 export PATH="${WORK}/bin:${PATH}" CALLS="${LOG}" STATE="${WORK}/state" HELPER_SRC="${HELPER}" \
-    AEVORA_VPN_TEST_ROOT="${R}" HOME="${WORK}/home" XDG_CONFIG_HOME="${WORK}/home/.config" XDG_RUNTIME_DIR="${WORK}/run"
+    NOVRIN_VPN_TEST_ROOT="${R}" HOME="${WORK}/home" XDG_CONFIG_HOME="${WORK}/home/.config" XDG_RUNTIME_DIR="${WORK}/run"
 unset XDG_DATA_HOME XDG_CACHE_HOME
 run() { bash "${CLI}" "$@"; }
 helper() { bash "${HELPER}" "$@"; }
@@ -144,9 +144,9 @@ result "surfshark import rejects a file that is not WireGuard, before NetworkMan
 [[ ${rc} -eq 0 ]] && grep -q 'Imported as "Surfshark us-nyc"' <<< "${out}" && ! grep -qF "${KEY}" <<< "${out}" \
     && grep -qx 'Endpoint = 203.0.113.9:51820' "${STATE}/imported.conf" \
     && grep -qx 'nmcli connection modify 12345678-1234-1234-1234-123456789abc connection.id Surfshark us-nyc connection.autoconnect no' "${LOG}" \
-    && grep -q '^shred -u ' "${LOG}" && [[ -z "$(find "${WORK}/run" -name 'aevora-vpn-import.*')" ]]
+    && grep -q '^shred -u ' "${LOG}" && [[ -z "$(find "${WORK}/run" -name 'novrin-vpn-import.*')" ]]
 result "surfshark import resolves the endpoint, names the profile, shreds its copy, never prints the key" $?
-SSKEY="${WORK}/home/.local/share/aevora/vpn/surfshark-key.conf"
+SSKEY="${WORK}/home/.local/share/novrin/vpn/surfshark-key.conf"
 [[ "$(stat -c %a "${SSKEY}")" == 600 && "$(stat -c %a "${SSKEY%/*}")" == 700 ]] \
     && [[ "$(cat "${SSKEY}")" == "$(printf '[Interface]\nPrivateKey = %s\nAddress = 10.14.0.2/16\nDNS = 162.252.172.57' "${KEY}")" ]] \
     && grep -q 'saved for all Surfshark locations' <<< "${out}" && [[ -z "$(find "${SSKEY%/*}" -name '.surfshark-key.*')" ]]
@@ -176,7 +176,7 @@ cat > "${STATE}/curl-body" <<JSON
  {"country":"Evil","countryCode":"EV","load":1,"type":"generic","location":"Suffix","connectionName":"x.surfshark.com.example.net","pubKey":"${PUB_AL}","tags":[]},
  {"country":"Germany","countryCode":"DE","load":12,"type":"generic","location":"Berlin","connectionName":"de-ber.prod.surfshark.com","pubKey":"${PUB_DE}","tags":["p2p"]}]
 JSON
-SSCACHE="${WORK}/home/.cache/aevora/vpn/surfshark-servers.json"
+SSCACHE="${WORK}/home/.cache/novrin/vpn/surfshark-servers.json"
 echo 198.51.100.44 > "${STATE}/getent-addr"
 printf 'Surfshark uk-lon:wireguard\nSurfshark Auto:wireguard\n' > "${STATE}/nm-profiles"; : > "${STATE}/nm-active"
 : > "${LOG}"; out="$(run countries surfshark)"; rc=$?
@@ -205,9 +205,9 @@ echo "Status: Disconnected" > "${STATE}/nord-status"; rm -f "${STATE}/nord-ks"; 
 [[ ${rc} -eq 0 ]] && grep -q 'Connected to Surfshark (Germany – Berlin)' <<< "${out}" && ! grep -qF "${KEY}" <<< "${out}" \
     && grep -qx "PrivateKey = ${KEY}" "${STATE}/imported.conf" && grep -qx "PublicKey = ${PUB_DE}" "${STATE}/imported.conf" \
     && grep -qx 'Endpoint = 198.51.100.44:51820' "${STATE}/imported.conf" && ! grep -q '^getent ' "${LOG}" \
-    && grep -qE "^nmcli connection import type wireguard file ${WORK}/run/aevora-vpn-auto\.[^/]+/wgssauto\.conf$" "${LOG}" \
-    && grep -qE "^shred -u ${WORK}/run/aevora-vpn-auto\.[^/]+/wgssauto\.conf$" "${LOG}" \
-    && [[ -z "$(find "${WORK}/run" -name 'aevora-vpn-auto.*')" ]] \
+    && grep -qE "^nmcli connection import type wireguard file ${WORK}/run/novrin-vpn-auto\.[^/]+/wgssauto\.conf$" "${LOG}" \
+    && grep -qE "^shred -u ${WORK}/run/novrin-vpn-auto\.[^/]+/wgssauto\.conf$" "${LOG}" \
+    && [[ -z "$(find "${WORK}/run" -name 'novrin-vpn-auto.*')" ]] \
     && before 'nmcli connection delete id Surfshark Auto' 'nmcli connection modify 12345678-1234-1234-1234-123456789abc connection.id Surfshark Auto connection.autoconnect no' \
     && before 'nmcli connection modify 12345678-1234-1234-1234-123456789abc connection.id Surfshark Auto connection.autoconnect no' 'nmcli connection up id Surfshark Auto' \
     && ! grep -q 'pkexec' "${LOG}"
@@ -219,11 +219,11 @@ result "with no cached address and no lookup, connect says to turn the kill swit
 out="$(run status)"
 grep -qx 'server=Germany – Berlin' <<< "${out}" && grep -qx 'country=Germany' <<< "${out}" && grep -qx 'provider=surfshark' <<< "${out}"
 result "status names the list location Surfshark Auto is connected to" $?
-mkdir -p "${R}/etc/aevora/vpn"; : > "${R}/etc/aevora/vpn/killswitch-on"
+mkdir -p "${R}/etc/novrin/vpn"; : > "${R}/etc/novrin/vpn/killswitch-on"
 : > "${LOG}"; run connect surfshark 'Albania – Tirana' >/dev/null 2>&1; rc=$?
 [[ ${rc} -eq 0 ]] && grep -qx "PublicKey = ${PUB_AL}" "${STATE}/imported.conf" \
-    && before 'nmcli connection modify 12345678-1234-1234-1234-123456789abc connection.id Surfshark Auto connection.autoconnect no' 'pkexec /usr/libexec/aevora-vpn-killswitch on' \
-    && before 'pkexec /usr/libexec/aevora-vpn-killswitch on' 'nmcli connection up id Surfshark Auto'
+    && before 'nmcli connection modify 12345678-1234-1234-1234-123456789abc connection.id Surfshark Auto connection.autoconnect no' 'pkexec /usr/libexec/novrin-vpn-killswitch on' \
+    && before 'pkexec /usr/libexec/novrin-vpn-killswitch on' 'nmcli connection up id Surfshark Auto'
 result "with the kill switch on, connect has the helper re-render it (on) before bringing Surfshark Auto up" $?
 helper off; : > "${STATE}/nm-active"
 out="$(run connect surfshark 'Nowhere – Atlantis' 2>&1)"; rc=$?
@@ -249,12 +249,12 @@ printf '[connection]\nid=Surfshark port\ntype=wireguard\ninterface-name=wgss2\n\
 printf '[connection]\nid=Surfshark cafe\ntype=wireguard\ninterface-name=wgss3\n\n[wireguard-peer.cHVo]\nendpoint=[cafe]:51820\n' > "${NMDIR}/cafe.nmconnection"
 echo 'Surfshark uk-lon:wireguard:activated' > "${STATE}/nm-active"; echo "Status: Disconnected" > "${STATE}/nord-status"
 : > "${LOG}"; run killswitch on >/dev/null 2>"${WORK}/ks.err"; rc=$?
-RULESET="${R}/run/aevora-vpn/killswitch.nft"
+RULESET="${R}/run/novrin-vpn/killswitch.nft"
 chain() {  # chain NAME: the rules of that chain in the rendered ruleset, without indentation
     awk -v c="$1" '$1 == "chain" && $2 == c { on = 1; next } on && $1 == "}" { exit } on { sub(/^[ \t]+/, ""); print }' "${RULESET}"
 }
-[[ ${rc} -eq 0 && -e "${R}/etc/aevora/vpn/killswitch-on" ]] && grep -qx 'pkexec /usr/libexec/aevora-vpn-killswitch on' "${LOG}" \
-    && cmp -s "${RULESET}" "${STATE}/nft-table" && [[ "$(cat "${R}/run/aevora-vpn/state")" == loaded ]] \
+[[ ${rc} -eq 0 && -e "${R}/etc/novrin/vpn/killswitch-on" ]] && grep -qx 'pkexec /usr/libexec/novrin-vpn-killswitch on' "${LOG}" \
+    && cmp -s "${RULESET}" "${STATE}/nft-table" && [[ "$(cat "${R}/run/novrin-vpn/state")" == loaded ]] \
     && grep -qx 'killswitch=on' <<< "$(run status)"
 result "killswitch on (Surfshark up) goes through pkexec, loads the table, records it and sets the boot flag" $?
 OUT="$(chain output)"; ok=0
@@ -304,38 +304,38 @@ done
     || { echo "    forward chain lets something out another way"; ok=1; }
 result "forward chain: routed traffic (VMs, containers, Waydroid) leaves only through a tunnel, Tailscale or to the LAN" ${ok}
 : > "${LOG}"; run killswitch off; rc=$?
-[[ ${rc} -eq 0 && ! -e "${STATE}/nft-table" && ! -e "${R}/etc/aevora/vpn/killswitch-on" ]] \
-    && grep -qx 'nft delete table inet aevora_killswitch' "${LOG}"
+[[ ${rc} -eq 0 && ! -e "${STATE}/nft-table" && ! -e "${R}/etc/novrin/vpn/killswitch-on" ]] \
+    && grep -qx 'nft delete table inet novrin_killswitch' "${LOG}"
 result "killswitch off removes the table and the boot flag" $?
 helper restore; [[ ! -e "${STATE}/nft-table" ]]; result "restore does nothing without the boot flag" $?
-mkdir -p "${R}/etc/aevora/vpn"; : > "${R}/etc/aevora/vpn/killswitch-on"
+mkdir -p "${R}/etc/novrin/vpn"; : > "${R}/etc/novrin/vpn/killswitch-on"
 helper restore 2>/dev/null && [[ -e "${STATE}/nft-table" ]]; result "restore loads the table when the boot flag is set" $?
 helper off
 touch "${STATE}/nft-refuse-endpoints"; helper on 2>"${WORK}/ks.err"; rc=$?
-[[ ${rc} -eq 1 && -e "${STATE}/nft-table" && -e "${R}/etc/aevora/vpn/killswitch-on" ]] \
+[[ ${rc} -eq 1 && -e "${STATE}/nft-table" && -e "${R}/etc/novrin/vpn/killswitch-on" ]] \
     && ! grep -q 'Surfshark endpoint' "${STATE}/nft-table" && grep -q 'policy drop;' "${STATE}/nft-table" \
-    && [[ "$(cat "${R}/run/aevora-vpn/state")" == fallback ]] && grep -q 'closed' "${WORK}/ks.err" \
+    && [[ "$(cat "${R}/run/novrin-vpn/state")" == fallback ]] && grep -q 'closed' "${WORK}/ks.err" \
     && grep -qx 'killswitch=on' <<< "$(run status)"
 result "when nftables refuses the full rules, on loads the closed rules and records fallback" $?
 rm -f "${STATE}/nft-table"; helper restore 2>/dev/null; rc=$?
-[[ ${rc} -eq 1 && -e "${STATE}/nft-table" && "$(cat "${R}/run/aevora-vpn/state")" == fallback ]] && ! grep -q 'Surfshark endpoint' "${STATE}/nft-table"
+[[ ${rc} -eq 1 && -e "${STATE}/nft-table" && "$(cat "${R}/run/novrin-vpn/state")" == fallback ]] && ! grep -q 'Surfshark endpoint' "${STATE}/nft-table"
 result "restore fails closed the same way" $?
 touch "${STATE}/nft-refuse"; rm -f "${STATE}/nft-table"; helper restore 2>/dev/null; rc=$?
-[[ ${rc} -eq 1 && "$(cat "${R}/run/aevora-vpn/state")" == off && -e "${R}/etc/aevora/vpn/killswitch-on" ]] \
+[[ ${rc} -eq 1 && "$(cat "${R}/run/novrin-vpn/state")" == off && -e "${R}/etc/novrin/vpn/killswitch-on" ]] \
     && grep -qx 'killswitch=off' <<< "$(run status)"
 result "status says the kill switch is off when no table loaded, even with the boot flag set" $?
 rm -f "${STATE}/nft-refuse" "${STATE}/nft-refuse-endpoints"; helper off
 
 # --- polkit rule ------------------------------------------------------------------------------
-node - "${RUNTIME}/polkit/49-aevora-vpn.rules" <<'JS'
+node - "${RUNTIME}/polkit/49-novrin-vpn.rules" <<'JS'
 const src = require("fs").readFileSync(process.argv[2], "utf8");
 let rule;
 const polkit = { addRule: f => { rule = f; }, Result: { YES: "yes", AUTH_ADMIN_KEEP: "auth_admin_keep" } };
 new Function("polkit", src)(polkit);
 const admin = { local: true, active: true, isInGroup: g => g === "wheel" };
-const ask = (cmd, subject = admin, id = "org.aevora.vpn.manage") =>
+const ask = (cmd, subject = admin, id = "org.novrin.vpn.manage") =>
     rule({ id, lookup: k => (k === "command_line" ? cmd : undefined) }, subject);
-const X = "/usr/libexec/aevora-vpn-killswitch ";
+const X = "/usr/libexec/novrin-vpn-killswitch ";
 const want = [
     ["on", "yes"], ["autoconnect set nordvpn", "yes"], ["autoconnect set nordvpn United_Kingdom", "yes"],
     ["autoconnect set surfshark uk-lon", "yes"],
@@ -355,9 +355,9 @@ bad.forEach(([c, r]) => console.log(`    ${c}: ${ask(X + c)}, want ${r}`));
 process.exit(bad.length ? 1 : 0);
 JS
 result "polkit: no password for on and autoconnect set; off and autoconnect clear ask; nothing else" $?
-grep -q '<action id="org.aevora.vpn.manage">' "${RUNTIME}/polkit/org.aevora.vpn.policy" \
-    && grep -q '<annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/aevora-vpn-killswitch</annotate>' "${RUNTIME}/polkit/org.aevora.vpn.policy"
-result "polkit action org.aevora.vpn.manage runs only the kill switch helper" $?
+grep -q '<action id="org.novrin.vpn.manage">' "${RUNTIME}/polkit/org.novrin.vpn.policy" \
+    && grep -q '<annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/novrin-vpn-killswitch</annotate>' "${RUNTIME}/polkit/org.novrin.vpn.policy"
+result "polkit action org.novrin.vpn.manage runs only the kill switch helper" $?
 
 # --- open Wi-Fi dispatcher --------------------------------------------------------------------
 dispatch() { CONNECTION_UUID="$1" bash "${DISPATCHER}" wlp2s0 "$2"; }
@@ -382,14 +382,14 @@ result "dispatcher does nothing when a Surfshark profile is already up" $?
 helper autoconnect set surfshark uk-lon
 reset_vpns; dispatch u-open up; grep -qx 'nmcli connection up id Surfshark uk-lon' "${LOG}" && ! grep -q '^nordvpn connect' "${LOG}"
 result "dispatcher brings up the chosen Surfshark profile" $?
-printf 'provider=surfshark\ntarget=uk-lon;reboot\n' > "${R}/etc/aevora/vpn/autoconnect"
+printf 'provider=surfshark\ntarget=uk-lon;reboot\n' > "${R}/etc/novrin/vpn/autoconnect"
 reset_vpns; dispatch u-open up; ! connects; result "dispatcher refuses a target it cannot trust" $?
-printf 'provider=nordvpn\ntarget=--help\n' > "${R}/etc/aevora/vpn/autoconnect"
+printf 'provider=nordvpn\ntarget=--help\n' > "${R}/etc/novrin/vpn/autoconnect"
 reset_vpns; dispatch u-open up; ! connects; result "dispatcher refuses a target that starts with -" $?
-printf 'provider=other\ntarget=x\n' > "${R}/etc/aevora/vpn/autoconnect"
+printf 'provider=other\ntarget=x\n' > "${R}/etc/novrin/vpn/autoconnect"
 reset_vpns; dispatch u-open up; ! connects; result "dispatcher refuses an unknown provider" $?
 helper autoconnect clear
-reset_vpns; dispatch u-open up; ! connects && [[ ! -e "${R}/etc/aevora/vpn/autoconnect" ]]
+reset_vpns; dispatch u-open up; ! connects && [[ ! -e "${R}/etc/novrin/vpn/autoconnect" ]]
 result "dispatcher does nothing when no choice is saved" $?
 helper autoconnect set nordvpn; reset_vpns; dispatch u-wpa up
 [[ "$(grep -c '^nmcli -g ' "${LOG}")" -eq 2 ]] && ! grep -E '^nmcli ' "${LOG}" | grep -vqE '^nmcli -g [^ ,]+ connection show u-wpa$'
@@ -399,9 +399,9 @@ helper autoconnect clear
 # --- dispatcher and captive portals -----------------------------------------------------------
 # The hotel case: Surfshark Auto chosen, an open Wi-Fi network with a captive portal at boot.
 change() { CONNECTIVITY_STATE="$1" bash "${DISPATCHER}" "" connectivity-change; }
-PENDING="${R}/run/aevora-vpn/autoconnect-pending"
+PENDING="${R}/run/novrin-vpn/autoconnect-pending"
 ups() { grep -c '^nmcli connection up id Surfshark Auto$' "${LOG}"; }
-ks_off() { echo off > "${STATE}/nord-ks"; rm -f "${STATE}/nft-table" "${R}/etc/aevora/vpn/killswitch-on"; }
+ks_off() { echo off > "${STATE}/nord-ks"; rm -f "${STATE}/nft-table" "${R}/etc/novrin/vpn/killswitch-on"; }
 helper autoconnect set surfshark Auto; ks_off
 echo portal > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
 reset_vpns; dispatch u-open up; ! connects && grep -qx 'nmcli networking connectivity check' "${LOG}"
@@ -429,7 +429,7 @@ result "connectivity checking off (unknown): the VPN connects on up, as before" 
 # Kill switch on: exactly as before, the VPN connects on up whatever the connectivity, and the
 # check is not even asked (the kill switch blocks it).
 echo portal > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
-mkdir -p "${R}/etc/aevora/vpn"; : > "${R}/etc/aevora/vpn/killswitch-on"
+mkdir -p "${R}/etc/novrin/vpn"; : > "${R}/etc/novrin/vpn/killswitch-on"
 reset_vpns; dispatch u-open up
 [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && ! grep -q '^nmcli networking' "${LOG}"
 result "kill switch on (boot flag): connects on up behind a portal, as before" $?
@@ -455,19 +455,19 @@ done
 result "the helper refuses unknown commands and targets with exit 2" ${all2}
 
 # --- boot unit and build wiring ---------------------------------------------------------------
-U="${RUNTIME}/vpn/aevora-vpn-killswitch.service"
-for line in Type=oneshot RemainAfterExit=yes 'ExecStart=/usr/libexec/aevora-vpn-killswitch restore' \
-    ConditionPathExists=/etc/aevora/vpn/killswitch-on DefaultDependencies=no After=local-fs.target \
+U="${RUNTIME}/vpn/novrin-vpn-killswitch.service"
+for line in Type=oneshot RemainAfterExit=yes 'ExecStart=/usr/libexec/novrin-vpn-killswitch restore' \
+    ConditionPathExists=/etc/novrin/vpn/killswitch-on DefaultDependencies=no After=local-fs.target \
     Before=network-pre.target Wants=network-pre.target WantedBy=multi-user.target; do
     grep -qxF "${line}" "${U}" || { echo "    unit lacks ${line}"; false; } || break
 done
 result "the boot unit puts the table back before the network starts, only when the flag is set" $?
-grep -qF "put_exec \"\${RUNTIME}/bin/aevora-vpn\" /usr/bin/aevora-vpn" "${BUILD}" \
-    && grep -qF "put_exec \"\${RUNTIME}/libexec/aevora-vpn-killswitch\" /usr/libexec/aevora-vpn-killswitch" "${BUILD}" \
-    && grep -qF "put_exec \"\${RUNTIME}/networkmanager/61-aevora-vpn-untrusted\" /usr/lib/NetworkManager/dispatcher.d/61-aevora-vpn-untrusted" "${BUILD}" \
-    && grep -qF '/usr/share/polkit-1/actions/org.aevora.vpn.policy' "${BUILD}" \
-    && grep -qF '/usr/share/polkit-1/rules.d/49-aevora-vpn.rules' "${BUILD}" \
-    && grep -qx 'systemctl enable aevora-vpn-killswitch.service' "${BUILD}" && grep -qF '/usr/sbin/nft' "${BUILD}"
+grep -qF "put_exec \"\${RUNTIME}/bin/novrin-vpn\" /usr/bin/novrin-vpn" "${BUILD}" \
+    && grep -qF "put_exec \"\${RUNTIME}/libexec/novrin-vpn-killswitch\" /usr/libexec/novrin-vpn-killswitch" "${BUILD}" \
+    && grep -qF "put_exec \"\${RUNTIME}/networkmanager/61-novrin-vpn-untrusted\" /usr/lib/NetworkManager/dispatcher.d/61-novrin-vpn-untrusted" "${BUILD}" \
+    && grep -qF '/usr/share/polkit-1/actions/org.novrin.vpn.policy' "${BUILD}" \
+    && grep -qF '/usr/share/polkit-1/rules.d/49-novrin-vpn.rules' "${BUILD}" \
+    && grep -qx 'systemctl enable novrin-vpn-killswitch.service' "${BUILD}" && grep -qF '/usr/sbin/nft' "${BUILD}"
 result "build.sh installs the command, helper, dispatcher, polkit files and unit, and checks nft" $?
 
 echo "${pass} passed, ${fail} failed"

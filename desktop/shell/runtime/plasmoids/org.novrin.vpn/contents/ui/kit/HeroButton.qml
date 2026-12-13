@@ -1,5 +1,5 @@
-// Aevora app kit: the big round primary button. A face in the accent colour, a soft glow of
-// concentric circles around it and, while busy, a turning ring. Original Aevora work.
+// Novrin app kit: the big round primary button. A face in the accent colour, a soft glow of
+// concentric circles around it and, while busy, a turning ring. Original Novrin work.
 import QtQuick
 import QtQuick.Shapes
 import QtQuick.Templates as T

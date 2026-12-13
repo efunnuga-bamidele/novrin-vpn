@@ -1,8 +1,8 @@
-// The Aevora VPN view. In its own window (plasmawindowed) it is an app: a slim sidebar and four
+// The Novrin VPN view. In its own window (plasmawindowed) it is an app: a slim sidebar and four
 // pages (Connect, Locations, Providers, Settings) drawn with the shared kit in ./kit. In the tray
-// popup it is compact: a status line, a connect toggle, the location and Open Aevora VPN.
+// popup it is compact: a status line, a connect toggle, the location and Open Novrin VPN.
 // Theme colours only. Deleting a downloaded Surfshark config and removing a Surfshark location
-// each start only from their confirmation dialogs at the end of this file. Original Aevora work.
+// each start only from their confirmation dialogs at the end of this file. Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Dialogs as QtDialogs
@@ -278,7 +278,7 @@ Item {
             Kirigami.Icon {
                 Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
                 Layout.preferredHeight: Layout.preferredWidth
-                source: "aevora-vpn-symbolic"
+                source: "novrin-vpn-symbolic"
                 isMask: true
                 color: view.store.iconColor(view.store.vpnState, view.st.killswitch)
             }
@@ -347,7 +347,7 @@ Item {
         PC3.Button {
             Layout.fillWidth: true
             icon.name: "window-new"
-            text: i18n("Open Aevora VPN")
+            text: i18n("Open Novrin VPN")
             onClicked: {
                 view.store.openWindow();
                 view.store.expanded = false;
@@ -397,7 +397,7 @@ Item {
                         anchors.centerIn: parent
                         width: Kirigami.Units.iconSizes.smallMedium
                         height: width
-                        source: "aevora-vpn-symbolic"
+                        source: "novrin-vpn-symbolic"
                         isMask: true
                         color: Kirigami.Theme.highlightedTextColor
                     }

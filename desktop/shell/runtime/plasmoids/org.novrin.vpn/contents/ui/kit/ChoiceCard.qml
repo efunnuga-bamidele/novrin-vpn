@@ -1,5 +1,5 @@
-// Aevora app kit: one option of a choice (Home or Public, Off, Standard or Strict) as a card: an
-// icon, a title, what it means, and a round mark on the current one. Original Aevora work.
+// Novrin app kit: one option of a choice (Home or Public, Off, Standard or Strict) as a card: an
+// icon, a title, what it means, and a round mark on the current one. Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T

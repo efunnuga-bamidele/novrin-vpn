@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# aevora-vpn: Aevora VPN, one app for NordVPN and Surfshark.
+# novrin-vpn: Novrin VPN, one app for NordVPN and Surfshark.
 #   status                              key=value: state, provider, server, country, ip, since,
 #                                       killswitch, autoconnect_untrusted, nordvpn, surfshark_profiles
 #   providers                           nordvpn<TAB>Ready|Sign in needed|Not installed
@@ -17,43 +17,43 @@
 #                                       NetworkManager profile "Surfshark <name>" (not started
 #                                       automatically); its private key is never printed. Its
 #                                       [Interface] PrivateKey, Address and DNS are also saved, for
-#                                       all locations, in ~/.local/share/aevora/vpn/surfshark-key.conf
+#                                       all locations, in ~/.local/share/novrin/vpn/surfshark-key.conf
 #                                       (folder 0700, file 0600). NetworkManager keeps its own
 #                                       root-only copy of the key in every profile it holds.
 #   surfshark forget-file FILE.conf     shred the original file once it is imported
 #   surfshark remove PROFILE
 #   surfshark sync                      fetch Surfshark's public server list (a plain GET, no
-#                                       account data) into ~/.cache/aevora/vpn/surfshark-servers.json;
+#                                       account data) into ~/.cache/novrin/vpn/surfshark-servers.json;
 #                                       a failed fetch keeps the old list
 #   surfshark forget-key                shred the saved key and remove "Surfshark Auto"
 #   open-app nordvpn|surfshark          the provider's own app
 #   killswitch on|off                   NordVPN's own kill switch, or for Surfshark the nftables
-#                                       kill switch of /usr/libexec/aevora-vpn-killswitch (pkexec)
+#                                       kill switch of /usr/libexec/novrin-vpn-killswitch (pkexec)
 #   autoconnect-untrusted on|off        connect the last VPN used when an open Wi-Fi network comes up
 # One VPN at a time: connecting one disconnects the other first, and a kill switch that is on moves
 # with it. Surfshark has no command line on Linux, so Surfshark here means WireGuard profiles made
 # from the files Surfshark's website generates; the Surfshark app stays available beside them.
 # Every Surfshark WireGuard location shares the account's key pair, so one imported file reaches
 # them all: only the server's public key and endpoint differ, and those come from the list.
-# Settings: ~/.config/aevora/vpn.conf (autoconnect_untrusted, last_provider, last_target,
+# Settings: ~/.config/novrin/vpn.conf (autoconnect_untrusted, last_provider, last_target,
 # surfshark_auto: the location "Surfshark Auto" was last built for).
 # Exit status: 0 done, 1 failed, 2 unknown command.
 set -uo pipefail
 
-HELPER=/usr/libexec/aevora-vpn-killswitch
+HELPER=/usr/libexec/novrin-vpn-killswitch
 SURFSHARK_APP=com.surfshark.Surfshark
 PREFIX="Surfshark "
 # Tests point the /etc paths into a temporary folder; a root process never honours this.
 ROOT=""
-if [[ -n "${AEVORA_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${AEVORA_VPN_TEST_ROOT}"; fi
-KS_FLAG="${ROOT}/etc/aevora/vpn/killswitch-on"
-KS_STATE="${ROOT}/run/aevora-vpn/state"  # what the helper really loaded: loaded|fallback|off
-AUTOCONNECT="${ROOT}/etc/aevora/vpn/autoconnect"
-CONF="${XDG_CONFIG_HOME:-${HOME}/.config}/aevora/vpn.conf"
-RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/aevora-vpn"
+if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_VPN_TEST_ROOT}"; fi
+KS_FLAG="${ROOT}/etc/novrin/vpn/killswitch-on"
+KS_STATE="${ROOT}/run/novrin-vpn/state"  # what the helper really loaded: loaded|fallback|off
+AUTOCONNECT="${ROOT}/etc/novrin/vpn/autoconnect"
+CONF="${XDG_CONFIG_HOME:-${HOME}/.config}/novrin/vpn.conf"
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/novrin-vpn"
 TARGET_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
-SS_KEY="${XDG_DATA_HOME:-${HOME}/.local/share}/aevora/vpn/surfshark-key.conf"
-SS_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/aevora/vpn/surfshark-servers.json"
+SS_KEY="${XDG_DATA_HOME:-${HOME}/.local/share}/novrin/vpn/surfshark-key.conf"
+SS_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/novrin/vpn/surfshark-servers.json"
 # Surfshark's public server list, as its own apps fetch it. Checked 11 Dec 2026: a JSON array of
 # objects with country ("Albania"), countryCode ("AL"), location ("Tirana"), connectionName
 # ("al-tia.prod.surfshark.com"), pubKey (the server's WireGuard key), load (0-100), type
@@ -67,17 +67,17 @@ T="timeout 10"
 LONG="timeout 60"
 
 usage() {
-    echo "usage: aevora-vpn status|providers|disconnect" >&2
-    echo "       aevora-vpn countries nordvpn|surfshark" >&2
-    echo "       aevora-vpn connect nordvpn [COUNTRY] | connect surfshark LOCATION|PROFILE" >&2
-    echo "       aevora-vpn surfshark import FILE.conf|forget-file FILE.conf|remove PROFILE" >&2
-    echo "       aevora-vpn surfshark sync|forget-key" >&2
-    echo "       aevora-vpn open-app nordvpn|surfshark" >&2
-    echo "       aevora-vpn killswitch on|off" >&2
-    echo "       aevora-vpn autoconnect-untrusted on|off" >&2
+    echo "usage: novrin-vpn status|providers|disconnect" >&2
+    echo "       novrin-vpn countries nordvpn|surfshark" >&2
+    echo "       novrin-vpn connect nordvpn [COUNTRY] | connect surfshark LOCATION|PROFILE" >&2
+    echo "       novrin-vpn surfshark import FILE.conf|forget-file FILE.conf|remove PROFILE" >&2
+    echo "       novrin-vpn surfshark sync|forget-key" >&2
+    echo "       novrin-vpn open-app nordvpn|surfshark" >&2
+    echo "       novrin-vpn killswitch on|off" >&2
+    echo "       novrin-vpn autoconnect-untrusted on|off" >&2
     exit 2
 }
-err() { echo "aevora-vpn: $*" >&2; }
+err() { echo "novrin-vpn: $*" >&2; }
 redact() { sed -E 's#[A-Za-z0-9+/]{42,43}=#[hidden]#g'; }  # a WireGuard key, should any tool print one
 
 helper() {  # the root helper: directly when root, otherwise through pkexec (polkit decides)
@@ -243,7 +243,7 @@ surfshark_import() {  # FILE
     ifname="$(free_ifname)" || { err "Too many WireGuard profiles; remove one first."; return 1; }
     # NetworkManager names the device after the file, so the file is copied under that name into a
     # private folder, with the endpoint as an address. The copy is shredded afterwards.
-    work="$(mktemp -d "${RUNTIME%/*}/aevora-vpn-import.XXXXXX")" || return 1
+    work="$(mktemp -d "${RUNTIME%/*}/novrin-vpn-import.XXXXXX")" || return 1
     # shellcheck disable=SC2064  # expand now: the trap must remove this folder, whatever happens
     trap "shred -u '${work}/${ifname}.conf' 2>/dev/null; rm -rf '${work}'; trap - RETURN" RETURN
     awk -v ep="${addr}:${port}" '
@@ -262,11 +262,11 @@ surfshark_import() {  # FILE
     fi
     echo "Imported as \"${PREFIX}${name}\"."
     if ss_save_key "${file}"; then
-        echo "Your key is saved for all Surfshark locations (aevora-vpn countries surfshark). To delete it: aevora-vpn surfshark forget-key"
+        echo "Your key is saved for all Surfshark locations (novrin-vpn countries surfshark). To delete it: novrin-vpn surfshark forget-key"
     else
         err "The key for all Surfshark locations was not saved; this profile works on its own."
     fi
-    echo "The original file still holds your Surfshark private key. To delete it: aevora-vpn surfshark forget-file '${file}'"
+    echo "The original file still holds your Surfshark private key. To delete it: novrin-vpn surfshark forget-file '${file}'"
     # A kill switch that is on learns the new endpoint (no password needed).
     if [[ -e "${KS_FLAG}" ]]; then helper on || err "The kill switch did not pick up the new server; turn it off and on again."; fi
     return 0
@@ -450,7 +450,7 @@ surfshark_auto() {  # LOCATION: "Surfshark Auto" now reaches that list location 
     [[ "${addr}" == *:* ]] && addr="[${addr}]"
     # NetworkManager names the device after the file. The file holds the private key, so it is
     # written into a private folder and shredded afterwards.
-    work="$(mktemp -d "${RUNTIME%/*}/aevora-vpn-auto.XXXXXX")" || return 1
+    work="$(mktemp -d "${RUNTIME%/*}/novrin-vpn-auto.XXXXXX")" || return 1
     # shellcheck disable=SC2064  # expand now: the trap must remove this folder, whatever happens
     trap "shred -u '${work}/${AUTO_DEV}.conf' 2>/dev/null; rm -rf '${work}'; trap - RETURN" RETURN
     if ! ( umask 077
@@ -494,7 +494,7 @@ surfshark_forget_key() {  # shred the saved key and remove the profile made from
 # --- Status -----------------------------------------------------------------------------------
 ks_loaded() {  # the kill switch table is really in place (the boot flag only says it was asked for)
     local state
-    nft list table inet aevora_killswitch >/dev/null 2>&1 && return 0
+    nft list table inet novrin_killswitch >/dev/null 2>&1 && return 0
     [[ "${EUID}" -eq 0 && -z "${ROOT}" ]] && command -v nft >/dev/null 2>&1 && return 1  # root: nft knows
     # A normal user cannot list nftables: the helper, as root, records what it loaded.
     [[ -f "${KS_STATE}" && ! -L "${KS_STATE}" ]] || return 1
@@ -610,7 +610,7 @@ connect_surfshark() {  # LOCATION|PROFILE
         err "There is no Surfshark location or profile named ${1:-}. Import a WireGuard file first."; return 1
     fi
     nord_killswitch && ks_moves=1
-    # NordVPN's kill switch would block Surfshark: Aevora's takes over first, then NordVPN's goes.
+    # NordVPN's kill switch would block Surfshark: Novrin's takes over first, then NordVPN's goes.
     if (( ks_moves )) && [[ ! -e "${KS_FLAG}" ]]; then
         helper on || { err "Could not turn on the kill switch for Surfshark."; return 1; }
     fi
@@ -672,7 +672,7 @@ autoconnect_untrusted() {  # on|off
         provider=""; target=""
         if nord_installed && [[ "$(nord_login)" == installed-loggedin ]]; then provider=nordvpn
         elif target="$(surfshark_profiles | head -n 1)" && [[ -n "${target}" ]]; then provider=surfshark
-        else err "Connect to a VPN once first, so Aevora knows which one to use."; return 1
+        else err "Connect to a VPN once first, so Novrin knows which one to use."; return 1
         fi
     fi
     [[ -z "${target}" || "${target}" =~ ${TARGET_RE} ]] || { err "\"${target}\" has characters the open Wi-Fi helper cannot use."; return 1; }

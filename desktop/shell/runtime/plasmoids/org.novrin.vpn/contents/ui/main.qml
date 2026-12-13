@@ -1,12 +1,12 @@
-// Aevora VPN: a system tray entry to connect NordVPN or Surfshark (WireGuard configs), pick a
+// Novrin VPN: a system tray entry to connect NordVPN or Surfshark (WireGuard configs), pick a
 // location, and set the kill switch and auto-connect on open Wi-Fi. The work is done by
-// /usr/bin/aevora-vpn, which prints key=value lines (status) or one item per line; this file runs
+// /usr/bin/novrin-vpn, which prints key=value lines (status) or one item per line; this file runs
 // it through the wrapper vpn only, and keeps the results. Status is read once when the plasmoid
 // loads (for the tray icon's colour), when the popup opens, and while it is open every 5 s when
 // connecting, otherwise every 30 s; never while it is closed.
-// Opened on its own by `plasmawindowed org.aevora.vpn` (org.aevora.vpn.desktop, or the popup's
-// Open Aevora VPN button, which runs it through openWindow); there it is a full app window.
-// Original Aevora work.
+// Opened on its own by `plasmawindowed org.novrin.vpn` (org.novrin.vpn.desktop, or the popup's
+// Open Novrin VPN button, which runs it through openWindow); there it is a full app window.
+// Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
@@ -17,12 +17,12 @@ import org.kde.kirigami as Kirigami
 PlasmoidItem {
     id: root
 
-    property var vpnStatus: ({})       // aevora-vpn status
+    property var vpnStatus: ({})       // novrin-vpn status
     property bool statusRead: false    // an answer has come (even an error)
     property string statusError: ""
-    property var providers: ({})       // aevora-vpn providers: name -> readiness
-    property var countries: []         // aevora-vpn countries nordvpn
-    property var profiles: []          // aevora-vpn countries surfshark
+    property var providers: ({})       // novrin-vpn providers: name -> readiness
+    property var countries: []         // novrin-vpn countries nordvpn
+    property var profiles: []          // novrin-vpn countries surfshark
     property string provider: ""       // the side of the selector shown; "" until chosen
     property string location: ""       // the chosen country or profile; "" is Fastest (NordVPN)
     property string acting: ""         // a command in progress (its name), "" when none
@@ -78,9 +78,9 @@ PlasmoidItem {
         shell.connectSource(source);
     }
     // The only ways a command is run: the wrapper vpn, and opening the window.
-    function vpn(args, done) { run(["aevora-vpn"].concat(args), done); }
-    // The popup's Open Aevora VPN button: the same plasmoid in its own window.
-    function openWindow() { run(["plasmawindowed", "org.aevora.vpn"], () => {}); }
+    function vpn(args, done) { run(["novrin-vpn"].concat(args), done); }
+    // The popup's Open Novrin VPN button: the same plasmoid in its own window.
+    function openWindow() { run(["plasmawindowed", "org.novrin.vpn"], () => {}); }
 
     P5Support.DataSource {
         id: shell
@@ -238,7 +238,7 @@ PlasmoidItem {
     // Connect goes where the view's Connect goes (connect(): the chosen or default provider and place).
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
-            text: i18n("Open Aevora VPN")
+            text: i18n("Open Novrin VPN")
             icon.name: "network-vpn-symbolic"
             onTriggered: root.openWindow()
         },

@@ -1,6 +1,6 @@
-// Aevora app kit: a summary tile. A small label with its icon, a big value (with an optional
+// Novrin app kit: a summary tile. A small label with its icon, a big value (with an optional
 // smaller suffix) and a muted line, on a glass card washed with the tile's accent colour. Anything
-// declared inside the tile is placed at its right. Original Aevora work.
+// declared inside the tile is placed at its right. Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PC3

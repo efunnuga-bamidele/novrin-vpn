@@ -1,7 +1,7 @@
-// Aevora app kit: a translucent card with rounded corners, a hairline edge and an optional wash of
+// Novrin app kit: a translucent card with rounded corners, a hairline edge and an optional wash of
 // an accent colour from its top. Light looks get a faint shadow under it. Theme colours only.
-// The kit is shared by copying: every Aevora plasmoid that uses it keeps an identical kit folder
-// (tools/tests/test-shield-plasmoid.sh compares them). Original Aevora work.
+// The kit is shared by copying: every Novrin plasmoid that uses it keeps an identical kit folder
+// (tools/tests/test-shield-plasmoid.sh compares them). Original Novrin work.
 import QtQuick
 import org.kde.kirigami as Kirigami
 

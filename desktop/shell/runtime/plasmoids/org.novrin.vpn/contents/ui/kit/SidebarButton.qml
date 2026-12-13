@@ -1,5 +1,5 @@
-// Aevora app kit: one icon of the slim sidebar. The current page is shown by an accent pill and a
-// bar at the edge; the name is its tooltip and accessible name. Original Aevora work.
+// Novrin app kit: one icon of the slim sidebar. The current page is shown by an accent pill and a
+// bar at the edge; the name is its tooltip and accessible name. Original Novrin work.
 import QtQuick
 import QtQuick.Templates as T
 import org.kde.plasma.components as PC3

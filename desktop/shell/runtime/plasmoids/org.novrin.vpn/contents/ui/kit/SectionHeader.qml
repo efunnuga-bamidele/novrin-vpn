@@ -1,5 +1,5 @@
-// Aevora app kit: a page's title in large, confident type with a muted line under it.
-// Original Aevora work.
+// Novrin app kit: a page's title in large, confident type with a muted line under it.
+// Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PC3
