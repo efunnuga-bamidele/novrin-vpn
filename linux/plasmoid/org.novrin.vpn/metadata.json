@@ -10,7 +10,7 @@
         "Description": "Novrin VPN: connect NordVPN or Surfshark, pick a location, and turn on the kill switch",
         "Icon": "network-vpn-symbolic",
         "Id": "org.novrin.vpn",
-        "License": "GPL-2.0-or-later",
+        "License": "MIT",
         "Name": "Novrin VPN",
         "Version": "0.1",
         "EnabledByDefault": true
