@@ -455,13 +455,13 @@ done
 result "the helper refuses unknown commands and targets with exit 2" ${all2}
 
 # --- boot unit ---------------------------------------------------------------------------------
-U="${RUNTIME}/systemd/novrin-vpn-killswitch.service"
+U="${RUNTIME}/systemd/novrin-vpn-killswitch.service"; ok=0
 for line in Type=oneshot RemainAfterExit=yes 'ExecStart=/usr/libexec/novrin-vpn-killswitch restore' \
     ConditionPathExists=/etc/novrin/vpn/killswitch-on DefaultDependencies=no After=local-fs.target \
     Before=network-pre.target Wants=network-pre.target WantedBy=multi-user.target; do
-    grep -qxF "${line}" "${U}" || { echo "    unit lacks ${line}"; false; } || break
+    grep -qxF "${line}" "${U}" || { echo "    unit lacks ${line}"; ok=1; }
 done
-result "the boot unit puts the table back before the network starts, only when the flag is set" $?
+result "the boot unit puts the table back before the network starts, only when the flag is set" ${ok}
 
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]
