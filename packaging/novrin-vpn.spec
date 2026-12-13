@@ -57,6 +57,8 @@ install -D -m 0644 linux/polkit/49-novrin-vpn.rules %{buildroot}%{_datadir}/polk
 install -D -m 0644 linux/systemd/novrin-vpn-killswitch.service %{buildroot}%{_unitdir}/novrin-vpn-killswitch.service
 install -D -m 0644 packaging/80-novrin-vpn.preset %{buildroot}%{_presetdir}/80-novrin-vpn.preset
 install -D -m 0644 linux/applications/org.novrin.vpn.desktop %{buildroot}%{_datadir}/applications/org.novrin.vpn.desktop
+install -D -m 0644 linux/icons/hicolor/scalable/apps/org.novrin.vpn.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.novrin.vpn.svg
+install -D -m 0644 linux/icons/hicolor/256x256/apps/org.novrin.vpn.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/org.novrin.vpn.png
 # Every file of the widget's tree, as the OS image's install_plasmoid does. A new file not listed
 # in %%files stops the build (installed but unpackaged).
 find linux/plasmoid/org.novrin.vpn -type f -print0 | while IFS= read -r -d '' src; do
@@ -84,6 +86,8 @@ done
 %{_unitdir}/novrin-vpn-killswitch.service
 %{_presetdir}/80-novrin-vpn.preset
 %{_datadir}/applications/org.novrin.vpn.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.novrin.vpn.svg
+%{_datadir}/icons/hicolor/256x256/apps/org.novrin.vpn.png
 %dir %{plasmoiddir}
 %dir %{plasmoiddir}/contents
 %dir %{plasmoiddir}/contents/ui
@@ -100,5 +104,8 @@ done
 %{plasmoiddir}/contents/ui/kit/StatTile.qml
 
 %changelog
+* Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.0.1-1
+- App icon: the Novrin VPN shield, used by the Start menu entry and the dock
+
 * Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.0.0-1
 - First package: the files the Novrin OS image installs, at the same paths
