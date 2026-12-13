@@ -1,14 +1,14 @@
 #!/usr/bin/bash
-# aevora-vpn-killswitch: Aevora VPN's root helper.
+# novrin-vpn-killswitch: Novrin VPN's root helper.
 #   on                                  kill switch for Surfshark profiles: an nftables table
-#                                       (inet aevora_killswitch) drops every outbound packet that
+#                                       (inet novrin_killswitch) drops every outbound packet that
 #                                       does not leave through a VPN tunnel, now and at every boot
 #   off                                 remove the table and the boot flag
-#   restore                             at boot (aevora-vpn-killswitch.service, as root): put the
+#   restore                             at boot (novrin-vpn-killswitch.service, as root): put the
 #                                       table back when the flag is set
 #   autoconnect set nordvpn|surfshark [TARGET]
 #                                       the VPN that the open Wi-Fi dispatcher connects
-#                                       (61-aevora-vpn-untrusted): a root-owned copy of one
+#                                       (61-novrin-vpn-untrusted): a root-owned copy of one
 #                                       person's choice, so the dispatcher never reads a home folder
 #   autoconnect clear                   the dispatcher connects nothing
 # Never blocked: loopback (and the local resolver 127.0.0.53), VPN tunnels (wg*, tun*, nordlynx;
@@ -23,35 +23,35 @@
 # sees it: the forward chain lets it out only through a VPN tunnel, Tailscale or to the LAN, and
 # lets replies back in, so Waydroid keeps working through the tunnel.
 # When nftables refuses the full rules, a closed set without any endpoint is loaded instead, so
-# the kill switch fails closed. /run/aevora-vpn/state says what is loaded: loaded, fallback
-# (closed, no endpoints) or off; "aevora-vpn status" reads it.
-# From a normal user every command goes through pkexec (polkit action org.aevora.vpn.manage):
+# the kill switch fails closed. /run/novrin-vpn/state says what is loaded: loaded, fallback
+# (closed, no endpoints) or off; "novrin-vpn status" reads it.
+# From a normal user every command goes through pkexec (polkit action org.novrin.vpn.manage):
 # active local administrators need no password for "on" and "autoconnect set", and their password
 # for "off" and "autoconnect clear".
 # Exit status: 0 done, 1 failed or refused, 2 unknown command.
 set -uo pipefail
 
-SELF=/usr/libexec/aevora-vpn-killswitch
-TABLE=aevora_killswitch
+SELF=/usr/libexec/novrin-vpn-killswitch
+TABLE=novrin_killswitch
 # Tests point every file path into a temporary folder and act as root there. A root process never
 # honours this (pkexec clears the environment anyway), so it cannot redirect a root write.
 ROOT=""
-if [[ -n "${AEVORA_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${AEVORA_VPN_TEST_ROOT}"; fi
-STATE_DIR="${ROOT}/etc/aevora/vpn"
+if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_VPN_TEST_ROOT}"; fi
+STATE_DIR="${ROOT}/etc/novrin/vpn"
 FLAG="${STATE_DIR}/killswitch-on"
 AUTOCONNECT="${STATE_DIR}/autoconnect"
 NM_CONNECTIONS="${ROOT}/etc/NetworkManager/system-connections"
-RULESET="${ROOT}/run/aevora-vpn/killswitch.nft"
-LOADED="${ROOT}/run/aevora-vpn/state"
+RULESET="${ROOT}/run/novrin-vpn/killswitch.nft"
+LOADED="${ROOT}/run/novrin-vpn/state"
 TARGET_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
 
 usage() {
-    echo "usage: aevora-vpn-killswitch on|off|restore" >&2
-    echo "       aevora-vpn-killswitch autoconnect set nordvpn|surfshark [TARGET]" >&2
-    echo "       aevora-vpn-killswitch autoconnect clear" >&2
+    echo "usage: novrin-vpn-killswitch on|off|restore" >&2
+    echo "       novrin-vpn-killswitch autoconnect set nordvpn|surfshark [TARGET]" >&2
+    echo "       novrin-vpn-killswitch autoconnect clear" >&2
     exit 2
 }
-err() { echo "aevora-vpn-killswitch: $*" >&2; }
+err() { echo "novrin-vpn-killswitch: $*" >&2; }
 
 as_root() {  # run this whole command again as root through pkexec, unless already root (or a test)
     [[ "${EUID}" -eq 0 || -n "${ROOT}" ]] && return 0
@@ -113,7 +113,7 @@ ruleset() {  # [closed]: the whole nftables transaction (create, delete, define)
         done < <(surfshark_endpoints) 3< <(surfshark_endpoints | python3 -I -c "${ENDPOINT_PY}")
     fi
     cat <<EOF
-# Aevora VPN kill switch, written by "aevora-vpn-killswitch on". Removed by "off".
+# Novrin VPN kill switch, written by "novrin-vpn-killswitch on". Removed by "off".
 table inet ${TABLE} {}
 delete table inet ${TABLE}
 table inet ${TABLE} {
@@ -155,7 +155,7 @@ EOF
 }
 EOF
 }
-record() {  # loaded|fallback|off: what the table is now, for "aevora-vpn status" (no root needed)
+record() {  # loaded|fallback|off: what the table is now, for "novrin-vpn status" (no root needed)
     local dir tmp
     dir="$(dirname "${LOADED}")"
     { mkdir -p "${dir}" && tmp="$(mktemp "${dir}/.state.XXXXXX")"; } || { err "could not record the kill switch state"; return 0; }

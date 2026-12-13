@@ -3,15 +3,15 @@
     "KPlugin": {
         "Authors": [
             {
-                "Name": "Aevora project"
+                "Name": "Novrin project"
             }
         ],
         "Category": "Online Services",
-        "Description": "Aevora VPN: connect NordVPN or Surfshark, pick a location, and turn on the kill switch",
+        "Description": "Novrin VPN: connect NordVPN or Surfshark, pick a location, and turn on the kill switch",
         "Icon": "network-vpn-symbolic",
-        "Id": "org.aevora.vpn",
+        "Id": "org.novrin.vpn",
         "License": "GPL-2.0-or-later",
-        "Name": "Aevora VPN",
+        "Name": "Novrin VPN",
         "Version": "0.1",
         "EnabledByDefault": true
     },

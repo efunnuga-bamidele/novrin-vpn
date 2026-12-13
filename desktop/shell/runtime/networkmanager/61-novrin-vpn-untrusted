@@ -1,9 +1,9 @@
 #!/usr/bin/bash
-# NetworkManager dispatcher (Aevora VPN): when an open Wi-Fi network (no password, or Enhanced
-# Open) comes up, connect the VPN chosen with "aevora-vpn autoconnect-untrusted on", once the
+# NetworkManager dispatcher (Novrin VPN): when an open Wi-Fi network (no password, or Enhanced
+# Open) comes up, connect the VPN chosen with "novrin-vpn autoconnect-untrusted on", once the
 # network is really online (see captive portals below).
-# - The choice is read from /etc/aevora/vpn/autoconnect (provider=nordvpn|surfshark, target=),
-#   the root-owned copy that /usr/libexec/aevora-vpn-killswitch writes, so this script, running as
+# - The choice is read from /etc/novrin/vpn/autoconnect (provider=nordvpn|surfshark, target=),
+#   the root-owned copy that /usr/libexec/novrin-vpn-killswitch writes, so this script, running as
 #   root, never reads anyone's home folder. Both values are checked before use; no file, nothing.
 # - Nothing is done when a VPN is already up: NordVPN connected (or connecting), or an active
 #   WireGuard profile named "Surfshark ...".
@@ -13,7 +13,7 @@
 #   which NetworkManager's later dispatcher scripts wait their turn.
 # - Captive portals: with the kill switch off, the VPN is connected only once NetworkManager
 #   reports full connectivity ("nmcli networking connectivity check"). On portal, limited, none or
-#   no answer in 15 seconds, the network is noted in /run/aevora-vpn/autoconnect-pending and the
+#   no answer in 15 seconds, the network is noted in /run/novrin-vpn/autoconnect-pending and the
 #   VPN is connected once, on the first "connectivity-change" to FULL. Its "down" event drops the
 #   note. "unknown" means NetworkManager's connectivity checking is off, so no change will ever
 #   come: the VPN connects at once, as it did before.
@@ -22,13 +22,13 @@
 #   full would never come. When nordvpn cannot say (it fails, or gives no answer in 10 seconds, as
 #   a slow nordvpnd does), its kill switch may be on: nothing waits then either. Nothing here
 #   changes what the kill switch lets through.
-# - It runs after 60-aevora-open-wifi, which has already put the network in aevora-public.
+# - It runs after 60-novrin-open-wifi, which has already put the network in novrin-public.
 set -uo pipefail
-ROOT=""  # tests only; a root process never honours it (see aevora-vpn-killswitch)
-if [[ -n "${AEVORA_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${AEVORA_VPN_TEST_ROOT}"; fi
-CHOICE="${ROOT}/etc/aevora/vpn/autoconnect"
-KS_FLAG="${ROOT}/etc/aevora/vpn/killswitch-on"
-PENDING="${ROOT}/run/aevora-vpn/autoconnect-pending"  # root's /run: only root writes here
+ROOT=""  # tests only; a root process never honours it (see novrin-vpn-killswitch)
+if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_VPN_TEST_ROOT}"; fi
+CHOICE="${ROOT}/etc/novrin/vpn/autoconnect"
+KS_FLAG="${ROOT}/etc/novrin/vpn/killswitch-on"
+PENDING="${ROOT}/run/novrin-vpn/autoconnect-pending"  # root's /run: only root writes here
 TARGET_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
 UUID_RE='^[A-Za-z0-9-]{1,64}$'
 
@@ -75,7 +75,7 @@ fi
 
 killswitch_on() {  # on, or not known to be off
     [[ -e "${KS_FLAG}" ]] && return 0
-    nft list table inet aevora_killswitch >/dev/null 2>&1 && return 0
+    nft list table inet novrin_killswitch >/dev/null 2>&1 && return 0
     command -v nordvpn >/dev/null 2>&1 || return 1
     local settings
     settings="$(timeout 10 nordvpn settings 2>/dev/null)" || return 0  # failed or timed out: unknown
