@@ -26,11 +26,16 @@ fake() {  # fake NAME < body: a stand-in that logs its arguments, then runs the 
 fake nordvpn <<'BODY'
 case "$1" in
     status) cat "${STATE}/nord-status" 2>/dev/null || echo "Status: Disconnected" ;;
-    connect) printf 'Status: Connected\nCountry: %s\n' "${2:-Germany}" > "${STATE}/nord-status"; echo "You are connected" ;;
+    connect) [[ -e "${STATE}/nord-connect-fail" ]] && { echo "Whoops! Connection failed."; exit 1; }
+        printf 'Status: Connected\nCountry: %s\n' "${2:-Germany}" > "${STATE}/nord-status"; echo "You are connected" ;;
     disconnect) echo "Status: Disconnected" > "${STATE}/nord-status" ;;
-    set) [[ "$2" == killswitch ]] && echo "$3" > "${STATE}/nord-ks" ;;
+    set) case "$2" in
+            killswitch) echo "$3" > "${STATE}/nord-ks" ;;
+            autoconnect) [[ ! -e "${STATE}/nord-autoconnect-fail" ]] ;;
+        esac ;;
     settings) [[ -e "${STATE}/nord-settings-timeout" ]] && exit 124  # what timeout 10 gives a slow nordvpnd
-        if [[ "$(cat "${STATE}/nord-ks" 2>/dev/null)" == on ]]; then echo "Kill Switch: enabled"; else echo "Kill Switch: disabled"; fi ;;
+        if [[ "$(cat "${STATE}/nord-ks" 2>/dev/null)" == on ]]; then echo "Kill Switch: enabled"; else echo "Kill Switch: disabled"; fi
+        if [[ -e "${STATE}/nord-autoconnect" ]]; then echo "Auto-connect: enabled"; else echo "Auto-connect: disabled"; fi ;;
     account) echo "Email Address: someone@example.com" ;;
     countries) echo "Germany, United_Kingdom" ;;
 esac
@@ -462,6 +467,102 @@ for line in Type=oneshot RemainAfterExit=yes 'ExecStart=/usr/libexec/novrin-vpn-
     grep -qxF "${line}" "${U}" || { echo "    unit lacks ${line}"; ok=1; }
 done
 result "the boot unit puts the table back before the network starts, only when the flag is set" ${ok}
+
+# --- reconnect to my last country --------------------------------------------------------------
+CONFF="${WORK}/home/.config/novrin/vpn.conf"; mkdir -p "${CONFF%/*}"
+ks_off; rm -f "${STATE}/nord-autoconnect" "${STATE}/nord-autoconnect-fail" "${STATE}/nord-connect-fail"
+printf 'Surfshark uk-lon:wireguard\nSurfshark Auto:wireguard\n' > "${STATE}/nm-profiles"
+last() {  # last [KEY=VALUE...]: vpn.conf holds exactly these settings, no VPN is up, the log is empty
+    if [[ $# -gt 0 ]]; then printf '%s\n' "$@" > "${CONFF}"; else rm -f "${CONFF}"; fi
+    echo "Status: Disconnected" > "${STATE}/nord-status"; : > "${STATE}/nm-active"; : > "${LOG}"
+}
+synced() { grep -q '^nordvpn set autoconnect' "${LOG}"; }
+last; s0="$(run status)"; run reconnect-last off; rc1=$?; s1="$(run status)"; c1="$(cat "${CONFF}")"
+run reconnect-last on; rc2=$?; s2="$(run status)"
+[[ ${rc1} -eq 0 && ${rc2} -eq 0 && "${c1}" == reconnect_last=off ]] && grep -qx 'reconnect_last=on' <<< "${s0}" \
+    && grep -qx 'reconnect_last=off' <<< "${s1}" && grep -qx 'reconnect_last=on' <<< "${s2}" && grep -qx 'reconnect_last=on' "${CONFF}"
+result "reconnect-last off|on saves reconnect_last in vpn.conf; status shows it, on when unset" $?
+cp "${CONFF}" "${WORK}/conf.before"; ok=0
+for args in "reconnect-last" "reconnect-last maybe" "reconnect-last on now" "reconnect-last ON"; do
+    # shellcheck disable=SC2086  # word splitting of the case is intended
+    run ${args} >/dev/null 2>&1; [[ $? -eq 2 ]] || { echo "    '${args}' did not exit 2"; ok=1; }
+done
+cmp -s "${CONFF}" "${WORK}/conf.before" || ok=1
+result "reconnect-last refuses anything but on or off (exit 2) and changes nothing" ${ok}
+last last_provider=nordvpn last_target=United_Kingdom; run connect last >/dev/null; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nordvpn connect United_Kingdom' "${LOG}" && grep -qx 'country=United_Kingdom' <<< "$(run status)"
+result "connect last connects the last NordVPN country" $?
+last last_provider=nordvpn last_target=United_Kingdom reconnect_last=off; run connect last >/dev/null; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nordvpn connect' "${LOG}" && ! grep -q '^nordvpn connect .' "${LOG}"
+result "connect last with reconnect_last off connects NordVPN's fastest server" $?
+last; run connect last >/dev/null; rc1=$?; n1="$(grep -cx 'nordvpn connect' "${LOG}")"
+last last_provider=surfshark last_target=; run connect last >/dev/null; rc2=$?
+[[ ${rc1} -eq 0 && ${rc2} -eq 0 && "${n1}" -eq 1 ]] && grep -qx 'nordvpn connect' "${LOG}" && ! grep -q '^nmcli connection up' "${LOG}"
+result "connect last with nothing recorded (or an empty last target) connects NordVPN's fastest server" $?
+last last_provider=surfshark last_target=uk-lon; run connect last >/dev/null; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nmcli connection up id Surfshark uk-lon' "${LOG}" && ! grep -q '^nordvpn connect' "${LOG}"
+result "connect last brings up the last Surfshark profile, not NordVPN" $?
+printf '[Interface]\nPrivateKey = %s\nAddress = 10.14.0.2/16\n' "${KEY}" > "${SSKEY}"; rm -f "${STATE}/imported.conf"
+last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin'; out="$(run connect last 2>&1)"; rc=$?
+[[ ${rc} -eq 0 ]] && grep -q 'Connected to Surfshark (Germany – Berlin)' <<< "${out}" \
+    && grep -qx "PublicKey = ${PUB_DE}" "${STATE}/imported.conf" \
+    && before 'nmcli connection modify 12345678-1234-1234-1234-123456789abc connection.id Surfshark Auto connection.autoconnect no' 'nmcli connection up id Surfshark Auto' \
+    && ! grep -q '^nordvpn connect' "${LOG}" && grep -qx 'last_target=Auto' "${CONFF}"
+result "connect last with a Surfshark list location rebuilds Surfshark Auto for it, as connect surfshark does" $?
+rm -f "${SSKEY}"; ok=0
+for t in 'nordvpn United_Kingdom;reboot' 'nordvpn --help' 'surfshark -x' 'surfshark uk lon'; do
+    last "last_provider=${t%% *}" "last_target=${t#* }"; out="$(run connect last 2>&1)"; rc=$?
+    if [[ ${rc} -ne 1 ]] || grep -qE '^(nordvpn (connect|set)|nmcli connection (up|import))' "${LOG}" \
+            || ! grep -q 'cannot use' <<< "${out}"; then echo "    ${t}: not refused cleanly"; ok=1; fi
+done
+result "connect last refuses a stored target that fails TARGET_RE, passing nothing to nordvpn or nmcli" ${ok}
+last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin'; out="$(run connect last 2>&1)"; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nmcli connection up id Surfshark Auto' "${LOG}" \
+    && ! grep -qE '^(nordvpn connect|nmcli connection (import|delete|modify))' "${LOG}"
+result "connect last with Surfshark Auto and no saved key brings up the existing profile as it stands" $?
+touch "${STATE}/nord-autoconnect"
+last; run connect nordvpn 'United Kingdom' >/dev/null; rc1=$?
+before 'nordvpn connect United_Kingdom' 'nordvpn set autoconnect on United_Kingdom'; rc2=$?
+last last_provider=nordvpn last_target=Germany; run connect last >/dev/null; rc3=$?
+[[ ${rc1} -eq 0 && ${rc2} -eq 0 && ${rc3} -eq 0 ]] && grep -qx 'nordvpn set autoconnect on Germany' "${LOG}"
+result "after connecting a NordVPN country (any route), NordVPN's enabled auto-connect follows it" $?
+rm -f "${STATE}/nord-autoconnect"; last; run connect nordvpn Germany >/dev/null; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nordvpn connect Germany' "${LOG}" && ! synced
+result "NordVPN's auto-connect is left alone when it is disabled" $?
+touch "${STATE}/nord-autoconnect"; last; run connect nordvpn >/dev/null; rc1=$?; s1=0; synced && s1=1
+run connect last >/dev/null; rc2=$?
+[[ ${rc1} -eq 0 && ${rc2} -eq 0 && ${s1} -eq 0 ]] && grep -qx 'nordvpn connect' "${LOG}" && ! synced
+result "NordVPN's auto-connect is left alone after a fastest connect" $?
+touch "${STATE}/nord-connect-fail"; last; run connect nordvpn Germany >/dev/null 2>&1; rc=$?; rm -f "${STATE}/nord-connect-fail"
+[[ ${rc} -eq 1 ]] && grep -qx 'nordvpn connect Germany' "${LOG}" && ! synced
+result "NordVPN's auto-connect is left alone after a failed connect" $?
+last reconnect_last=off; run connect nordvpn Germany >/dev/null; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nordvpn connect Germany' "${LOG}" && ! synced
+result "NordVPN's auto-connect is left alone when reconnect_last is off" $?
+touch "${STATE}/nord-autoconnect-fail"; last; run connect nordvpn Germany >/dev/null 2>"${WORK}/sync.err"; rc=$?
+rm -f "${STATE}/nord-autoconnect-fail" "${STATE}/nord-autoconnect"
+[[ ${rc} -eq 0 ]] && grep -qx 'nordvpn set autoconnect on Germany' "${LOG}" && grep -qi 'warning' "${WORK}/sync.err" \
+    && ! grep -q '^nordvpn disconnect' "${LOG}" && grep -qx 'state=connected' <<< "$(run status)"
+result "a failed auto-connect update is a warning: the connection stays and the exit status is 0" $?
+last last_provider=nordvpn last_target=United_Kingdom; s1="$(run status)"
+last; s2="$(run status)"
+grep -qx 'last_label=United Kingdom' <<< "${s1}" && grep -qx 'last_label=' <<< "${s2}"
+result "status: last_label is the last NordVPN country with spaces, empty when nothing is recorded" $?
+last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin'; s1="$(run status)"
+last last_provider=surfshark last_target=uk-lon 'surfshark_auto=Germany – Berlin'; s2="$(run status)"
+grep -qx 'last_label=Germany – Berlin' <<< "${s1}" && grep -qx 'last_label=uk-lon' <<< "${s2}"
+result "status: last_label is the location Surfshark Auto was built for, else the profile" $?
+ok=0
+for t in 'nordvpn de-fra (udp)' 'surfshark de-fra (udp)' 'surfshark Auto (x)' 'other uk-lon' 'surfshark ' 'nordvpn '; do
+    last "last_provider=${t%% *}" "last_target=${t#* }" 'surfshark_auto=Germany – Berlin'; s1="$(run status)"
+    if ! grep -qx 'last_label=' <<< "${s1}" || ! grep -qx 'last_provider=' <<< "${s1}"; then echo "    ${t}: still offered"; ok=1; fi
+done
+last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin'; s1="$(run status)"
+last last_provider=surfshark last_target=Auto; s2="$(run status)"
+grep -qx 'last_provider=surfshark' <<< "${s1}" && grep -qx 'last_label=Germany – Berlin' <<< "${s1}" && grep -qx 'last_label=Auto' <<< "${s2}" \
+    || ok=1
+result "status: last_provider and last_label are empty for a stored place connect last would refuse (bad characters, no target, other provider)" ${ok}
+last
 
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]

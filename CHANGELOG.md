@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.0
+
+- **Reconnect to my last country.** The widget's main Connect button (and the popup's switch and
+  the tray menu's Connect) now goes back to the country or location you used last, and says so:
+  "Connect to United Kingdom". With nothing recorded yet, with the setting off, or after you pick
+  a place in Locations, it connects as before (NordVPN's fastest server, or the place you chose).
+  The button falls back to plain "Connect" when the place's name is too long to fit.
+- A new switch in Settings, "Reconnect to my last country", on by default.
+- After a NordVPN country connects with the setting on, NordVPN's own auto-connect at start-up is
+  moved to that country, but only when that auto-connect is already turned on: Novrin never turns
+  it on itself, leaves it alone after a "fastest" connect, and a failure to change it is only a
+  warning, never a dropped connection.
+- Command line: `novrin-vpn connect last` and `novrin-vpn reconnect-last on|off`; `status` adds
+  `reconnect_last=`, `last_provider=` and `last_label=` (the last place, with spaces). A stored place with
+  characters Novrin cannot use is refused with a clear message.
+
 ## 1.0.1
 
 - App icon: the Novrin VPN shield (`org.novrin.vpn`, SVG and 256 px PNG). The Start menu entry and the

@@ -104,6 +104,9 @@ done
 %{plasmoiddir}/contents/ui/kit/StatTile.qml
 
 %changelog
+* Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.0-1
+- Quick Connect reconnects the last country used (reconnect-last on|off, connect last)
+
 * Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.0.1-1
 - App icon: the Novrin VPN shield, used by the Start menu entry and the dock
 

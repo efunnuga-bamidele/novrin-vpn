@@ -14,6 +14,10 @@ opens as a window from the Start menu.
   the network starts.
 - **Open Wi-Fi**: optionally connects the last VPN you used when an open Wi-Fi network comes up,
   waiting until a hotel or café sign-in page is done (when the kill switch is off).
+- **Reconnect to my last country** (Settings, on by default): Connect goes back to the country or
+  location you used last ("Connect to United Kingdom"); with the setting off, nothing recorded, or
+  a place picked in Locations, it connects as before. When NordVPN's own auto-connect is already
+  on, it follows the last NordVPN country; Novrin never turns it on.
 
 ## Installing
 
@@ -31,7 +35,13 @@ Included in Novrin; updates arrive with system updates.
 | `linux/plasmoid/org.novrin.vpn/` | `/usr/share/plasma/plasmoids/org.novrin.vpn/`, the tray widget |
 | `linux/applications/org.novrin.vpn.desktop` | `/usr/share/applications/`, the Start menu entry |
 
-Run `novrin-vpn` with no arguments for its commands.
+Run `novrin-vpn` with no arguments for its commands. Among them:
+
+- `novrin-vpn connect last`: the last provider and place (Quick Connect); NordVPN's fastest server
+  when nothing is recorded or the setting is off.
+- `novrin-vpn reconnect-last on|off`: the "Reconnect to my last country" setting
+  (`reconnect_last` in `~/.config/novrin/vpn.conf`); `status` prints it as `reconnect_last=` with
+  the last place as `last_label=`.
 
 ## Tests
 
