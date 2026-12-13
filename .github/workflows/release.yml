@@ -13,6 +13,30 @@ defaults:
     shell: bash
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: shellcheck
+        run: shellcheck linux/bin/* linux/libexec/* linux/networkmanager/* tests/*.sh scripts/*.sh
+      - name: Tests (each must end "N passed, 0 failed" with N > 0)
+        run: |
+          fail=0
+          for t in tests/*.sh; do
+            echo "== ${t}"
+            rc=0
+            out="$(bash "${t}")" || rc=$?
+            printf '%s\n' "${out}"
+            last="$(printf '%s\n' "${out}" | tail -n 1)"
+            if [[ "${rc}" -ne 0 || ! "${last}" =~ ^[1-9][0-9]*\ passed,\ 0\ failed$ ]]; then
+              echo "::error::${t} exited ${rc} and ended: ${last}"
+              fail=1
+            fi
+          done
+          exit "${fail}"
+
   rpm:
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:45
@@ -40,7 +64,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: rpm
+    needs: [test, rpm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

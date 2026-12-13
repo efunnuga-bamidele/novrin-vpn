@@ -10,7 +10,7 @@ Novrin VPN and Novrin Shield are Novrin's own apps, but today their code is mixe
 its own repo, its own versions and releases, listed in the Novrin Store beside the other BJTM apps,
 with a version for their phone (POCO X7) and tablet (Galaxy Tab S9 FE). The VPN also gets a feature
 the user needs now: reconnect to the last country they used, not NordVPN's recommended server
-(today this is worked around by hand with `nordvpn set autoconnect on United_Kingdom`).
+(today this is worked around by hand with `nordvpn set autoconnect on <Country>`).
 
 ## Goals
 
@@ -125,8 +125,8 @@ in both plasmoids; each repo keeps its own copy (sharing it is not worth a third
   usbguard polkit`. NordVPN is **not** a dependency: it comes from NordVPN's own repo and stays
   installed by the OS build, and `novrin-vpn` already reports "Not installed" without it.
 - Units are enabled through systemd preset files in the RPM (system presets for system units, user
-  presets for Shield's user units), so the image gets exactly what it enables today. No scriptlet
-  edits config the OS owns.
+  presets for Shield's user units), so the image gets exactly what it enables today. The only scriptlets
+  are the standard %systemd_post/%systemd_preun/%systemd_postun; none edits config the OS owns.
 - Novrin-specific choices stay in the OS build, not the RPM: `firewall-offline-cmd
   --set-default-zone=novrin-home`, usbguard.service left disabled and its daemon.conf edits, the
   NordVPN install. The OS build's existing assertions (build.sh L507-555 and the VPN ones) stay
@@ -189,7 +189,7 @@ New:
 
 ### Rename fix: `/etc/aevora` → `/etc/novrin` (OS repo)
 
-Found on the laptop: `/etc/aevora/vpn/autoconnect` (target United_Kingdom), no `/etc/novrin`.
+Found on the laptop: `/etc/aevora/vpn/autoconnect` left behind, no `/etc/novrin`.
 Leftovers that can exist: `/etc/aevora/vpn/{autoconnect,killswitch-on}` and
 `/etc/aevora/shield-net/open-wifi-public-off`.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # Check a built RPM (CI, in a Fedora container, as root): rpmlint without errors, exactly the files
 # and modes of packaging/files-expected.txt, installs with its dependencies, the commands it runs are
-# there afterwards, and the kill switch unit is enabled by the preset.
+# there afterwards, and the kill switch unit is enabled by %post through the preset.
 # usage: scripts/check-rpm.sh dist/novrin-vpn-X.Y.Z-1.noarch.rpm
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,11 +32,8 @@ done
 [[ -f /usr/lib64/qt6/qml/org/kde/plasma/plasma5support/qmldir || -f /usr/lib/qt6/qml/org/kde/plasma/plasma5support/qmldir ]] \
     || { echo "missing after install: QML module org.kde.plasma.plasma5support" >&2; exit 1; }
 
-echo "== ${unit} enabled by the preset"
-if [[ "$(systemctl is-enabled "${unit}" 2>&1)" != enabled ]]; then
-    echo "not enabled by %post; applying the preset by hand to check the preset file"
-    systemctl preset "${unit}"
-fi
+echo "== ${unit} enabled by %post through the preset"
+# No fallback: the image relies on the package's own %post to enable the unit.
 state="$(systemctl is-enabled "${unit}" 2>&1)" || true
-[[ "${state}" == enabled ]] || { echo "${unit} is ${state}, not enabled" >&2; exit 1; }
+[[ "${state}" == enabled ]] || { echo "${unit} is ${state} after dnf install, not enabled: check %post and the preset" >&2; exit 1; }
 echo "${unit}: ${state}"
