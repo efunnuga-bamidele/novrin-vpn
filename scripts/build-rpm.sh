@@ -13,6 +13,6 @@ rm -rf "${top}" "dist/${rpm}"
 mkdir -p "${top}/SOURCES"
 git archive --format=tar.gz --prefix="novrin-vpn-${version}/" \
     -o "${top}/SOURCES/novrin-vpn-${version}.tar.gz" HEAD
-rpmbuild -bb --define "_topdir ${top}" --define "version ${version}" packaging/novrin-vpn.spec >&2
+rpmbuild -bb --define "_topdir ${top}" --define "pkg_version ${version}" packaging/novrin-vpn.spec >&2
 cp "${top}/RPMS/noarch/${rpm}" "dist/${rpm}"
 echo "dist/${rpm}"

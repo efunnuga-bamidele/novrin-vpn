@@ -1,10 +1,10 @@
-# Version comes from the VERSION file: scripts/build-rpm.sh passes --define "version X.Y.Z" and
+# Version comes from the VERSION file: scripts/build-rpm.sh passes --define "pkg_version X.Y.Z" and
 # makes Source0 with git archive.
-%{!?version:%{error:build with scripts/build-rpm.sh, which passes --define "version X.Y.Z"}}
+%{!?pkg_version:%{error:build with scripts/build-rpm.sh, which passes --define "pkg_version X.Y.Z"}}
 %global plasmoiddir %{_datadir}/plasma/plasmoids/org.novrin.vpn
 
 Name:           novrin-vpn
-Version:        %{version}
+Version:        %{pkg_version}
 Release:        1
 Summary:        NordVPN and Surfshark for Novrin, with a kill switch
 License:        MIT
