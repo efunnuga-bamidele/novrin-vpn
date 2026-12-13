@@ -16,6 +16,11 @@
   `reconnect_last=`, `last_provider=` and `last_label=` (the last place, with spaces). A stored place with
   characters Novrin cannot use is refused with a clear message.
 
+## 1.0.1
+
+- App icon: the Novrin VPN shield (`org.novrin.vpn`, SVG and 256 px PNG). The Start menu entry and the
+  dock use it instead of the theme's generic `network-vpn` glyph; the tray icon is unchanged.
+
 ## 1.0.0
 
 - Extracted from the Novrin OS repository (`efunnuga-bamidele/novrin`) with its git history.
