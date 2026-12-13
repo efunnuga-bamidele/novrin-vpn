@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Static checks for the Novrin VPN tray plasmoid (org.novrin.vpn): its metadata, the only commands
 # it runs (the novrin-vpn contract), the tray icon's state colours, the private-key and remove
-# confirmations, polling only while open, the wording, theme colours, its desktop entry, the tray,
-# and build.sh. qmllint when present.
-# Usage: bash tools/tests/test-vpn-plasmoid.sh
+# confirmations, polling only while open, the wording, theme colours and its desktop entry.
+# qmllint when present. How the OS image installs and places it (build.sh, panel layouts, the KWin
+# window rule) is checked in the OS repository (docs/os-side-checks.md).
+# Usage: bash tests/test-vpn-plasmoid.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RUNTIME="${HERE}/../../desktop/shell/runtime"
-BUILD="${HERE}/../../desktop/image/build_files/build.sh"
-PLASMOID="${RUNTIME}/plasmoids/org.novrin.vpn"
+RUNTIME="${HERE}/../linux"
+PLASMOID="${RUNTIME}/plasmoid/org.novrin.vpn"
 UI="${PLASMOID}/contents/ui"
 DESKTOP="${RUNTIME}/applications/org.novrin.vpn.desktop"
 pass=0; fail=0
@@ -162,12 +162,9 @@ result "wording and controls: kill switch, auto-connect, provider actions, Surfs
 ! grep -nE '#[0-9a-fA-F]{3,8}\b|Qt\.(rgba?|hsla?|hsva?)\(|color:\s*"' "${UI}"/*.qml "${UI}"/kit/*.qml
 result "colours: no hard-coded colour literals (the view and its kit)" $?
 
-# The app kit is Shield's, kept by copy: identical, imported by FullView, and installed.
-SHIELD_KIT="${RUNTIME}/plasmoids/org.novrin.shield/contents/ui/kit"
-diff -r "${SHIELD_KIT}" "${UI}/kit" && grep -qx 'import "kit" as Kit' "${UI}/FullView.qml"
-result "kit: identical to org.novrin.shield's, and FullView imports it" $?
-grep -q 'org.novrin.vpn/contents/ui/kit/' "${BUILD}"
-result "build.sh: asserts the VPN app's kit is installed" $?
+# The app kit (a copy of Shield's, compared with it in the OS repository) is imported by FullView.
+grep -qx 'import "kit" as Kit' "${UI}/FullView.qml"
+result "kit: FullView imports it" $?
 # The window is an app, the tray popup compact; Open Novrin VPN in the compact view.
 grep -q 'readonly property bool appMode: store.windowed && width >= 720' "${UI}/FullView.qml" \
     && grep -q 'onClicked: {$' "${UI}/FullView.qml" && grep -q 'view.store.openWindow();' "${UI}/FullView.qml" \
@@ -190,23 +187,6 @@ grep -qx 'Exec=plasmawindowed org.novrin.vpn' "${DESKTOP}" && grep -qx 'Name=Nov
     && grep -qx 'Categories=System;' "${DESKTOP}"
 result "desktop entry: Novrin VPN opens plasmawindowed org.novrin.vpn" $?
 
-# Tray on new desktops (both layouts) and existing ones (the one-time update).
-grep -q '"org.novrin.vpn"' "${RUNTIME}/layouts/signature.js" && grep -q '"org.novrin.vpn"' "${RUNTIME}/layouts/classic.js" \
-    && grep -q 'org.novrin.vpn' "${RUNTIME}/plasma-updates/aevora-2026-12-vpn.js"
-result "tray: shown on new desktops and added for existing users" $?
-
-grep -qx 'install_plasmoid org.novrin.vpn' "${BUILD}"
-result "build.sh: install_plasmoid org.novrin.vpn" $?
-sed -n '/^for plasmoid in org.novrin.dock /,/; do$/p' "${BUILD}" | grep -qw 'org.novrin.vpn'
-result "build.sh: in the installed-tree comparison loop" $?
-grep -qF "put \"\${RUNTIME}/applications/org.novrin.vpn.desktop\" /usr/share/applications/org.novrin.vpn.desktop" "${BUILD}"
-result "build.sh: installs org.novrin.vpn.desktop" $?
-grep -qF "grep -q '\"Id\": \"org.novrin.vpn\"' /usr/share/plasma/plasmoids/org.novrin.vpn/metadata.json" "${BUILD}" \
-    && grep -q "X-Plasma-NotificationArea.*org.novrin.vpn/metadata.json" "${BUILD}" \
-    && grep -q 'org.novrin.vpn.*updates/aevora-2026-12-vpn.js' "${BUILD}" \
-    && grep -qF "assert_line /usr/share/applications/org.novrin.vpn.desktop 'Exec=plasmawindowed org.novrin.vpn'" "${BUILD}"
-result "build.sh: asserts the metadata id, the notification area key, the tray update and the desktop entry" $?
-
 if command -v qmllint >/dev/null 2>&1; then
     qmllint "${UI}"/*.qml "${UI}"/kit/*.qml >/dev/null 2>&1
     result "qmllint" $?
@@ -217,7 +197,7 @@ fi
 # R16-1: plasmawindowed puts the applet in an Application-form-factor containment (formfactor=4 in
 # ~/.config/plasmawindowed-appletsrc), so a window must count as windowed there, not only on Planar.
 grep -qF 'readonly property bool windowed: Plasmoid.formFactor === PlasmaCore.Types.Planar || Plasmoid.formFactor === PlasmaCore.Types.Application' \
-    "$(dirname "$0")/../../desktop/shell/runtime/plasmoids/org.novrin.vpn/contents/ui/main.qml"
+    "${UI}/main.qml"
 result "a plasmawindowed window (Application form factor) opens the full app, not the popup (R16-1)" $?
 
 # R19: the tray icon's right-click menu (Plasmoid.contextualActions, which the tray's menu lists)
@@ -256,32 +236,10 @@ sys.exit(0 if not bad else 1)
 PY
 result "tray menu: Open Novrin VPN, Connect/Disconnect, Kill switch: On/Off; a double click opens the window (R19)" $?
 
-# R21: the window opened by plasmawindowed says it is org.kde.plasmawindowed, so without a rule the
-# dock shows "Plasma Windowed". A KWin desktop-file rule (installed as /etc/xdg/kwinrulesrc) gives it
-# this app's entry: class org.kde.plasmawindowed exactly, title exactly the plasmoid's name (which
-# plasmawindowed sets as the window title), Force. Every plasmawindowed rule matches an exact title,
-# so no other plasmoid's window is renamed.
-python3 - "${RUNTIME}/kwinrulesrc" "${PLASMOID}/metadata.json" "${DESKTOP}" vpn <<'PY'
-import configparser, json, pathlib, sys
-rules, meta, entry, app = sys.argv[1:5]
-c = configparser.ConfigParser(interpolation=None)
-c.optionxform = str
-c.read(rules)
-name = json.loads(pathlib.Path(meta).read_text())["KPlugin"]["Name"]
-want = {"wmclass": "org.kde.plasmawindowed", "wmclassmatch": "1", "title": name, "titlematch": "1",
-        "desktopfile": f"org.novrin.{app}", "desktopfilerule": "2"}
-mine = [g for g in c.sections() if all(c[g].get(k) == v for k, v in want.items())]
-pw = [g for g in c.sections() if c[g].get("wmclass") == "org.kde.plasmawindowed"]
-narrow = all(c[g].get("titlematch") == "1" and c[g].get("title") and c[g].get("wmclassmatch") == "1" for g in pw)
-ok = len(mine) == 1 and narrow and pathlib.Path(entry).is_file() and pathlib.Path(entry).stem == f"org.novrin.{app}"
-sys.exit(0 if ok else 1)
-PY
-result "R21: KWin gives the plasmawindowed window titled with the plasmoid's name the org.novrin.vpn entry (dock icon and name)" $?
+# R21: plasmawindowed sets the window title to the plasmoid's name, which the OS's KWin rule
+# (/etc/xdg/kwinrulesrc) matches to give the window this app's dock icon and name.
 ! grep -qE 'Plasmoid\.title|^\s*title:' "${UI}/main.qml"
 result "R21: main.qml leaves the window title at the plasmoid's name, which the KWin rule matches" $?
-grep -qxF "put \"\${RUNTIME}/kwinrulesrc\" /etc/xdg/kwinrulesrc" "${BUILD}" \
-    && grep -qF "Shield's, VPN's, Storage's or Files' window would show as Plasma Windowed in the dock" "${BUILD}"
-result "R21: build.sh installs the window rules as /etc/xdg/kwinrulesrc and checks them" $?
 
 # R22: an injected-parameter-style bare `expanded` in a handler logs "Parameter "expanded" is not declared".
 ! grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${PLASMOID}/contents/ui/main.qml"

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Acceptance cases for Novrin VPN: the novrin-vpn command, its kill switch root helper, the open
-# Wi-Fi dispatcher, the polkit rule and the build wiring, with stand-ins for nordvpn, nmcli,
-# pkexec, getent, nft and shred.
-# Usage: bash tools/tests/test-novrin-vpn.sh
+# Wi-Fi dispatcher, the polkit rule and the boot unit, with stand-ins for nordvpn, nmcli, pkexec,
+# getent, nft, shred and curl. How the OS image installs them is checked in the OS repository
+# (docs/os-side-checks.md).
+# Usage: bash tests/test-novrin-vpn.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RUNTIME="${HERE}/../../desktop/shell/runtime"
-BUILD="${HERE}/../../desktop/image/build_files/build.sh"
+RUNTIME="${HERE}/../linux"
 CLI="${RUNTIME}/bin/novrin-vpn"
 HELPER="${RUNTIME}/libexec/novrin-vpn-killswitch"
 DISPATCHER="${RUNTIME}/networkmanager/61-novrin-vpn-untrusted"
@@ -454,21 +454,14 @@ for args in "" "bogus" "on now" "autoconnect" "autoconnect set" "autoconnect set
 done
 result "the helper refuses unknown commands and targets with exit 2" ${all2}
 
-# --- boot unit and build wiring ---------------------------------------------------------------
-U="${RUNTIME}/vpn/novrin-vpn-killswitch.service"
+# --- boot unit ---------------------------------------------------------------------------------
+U="${RUNTIME}/systemd/novrin-vpn-killswitch.service"
 for line in Type=oneshot RemainAfterExit=yes 'ExecStart=/usr/libexec/novrin-vpn-killswitch restore' \
     ConditionPathExists=/etc/novrin/vpn/killswitch-on DefaultDependencies=no After=local-fs.target \
     Before=network-pre.target Wants=network-pre.target WantedBy=multi-user.target; do
     grep -qxF "${line}" "${U}" || { echo "    unit lacks ${line}"; false; } || break
 done
 result "the boot unit puts the table back before the network starts, only when the flag is set" $?
-grep -qF "put_exec \"\${RUNTIME}/bin/novrin-vpn\" /usr/bin/novrin-vpn" "${BUILD}" \
-    && grep -qF "put_exec \"\${RUNTIME}/libexec/novrin-vpn-killswitch\" /usr/libexec/novrin-vpn-killswitch" "${BUILD}" \
-    && grep -qF "put_exec \"\${RUNTIME}/networkmanager/61-novrin-vpn-untrusted\" /usr/lib/NetworkManager/dispatcher.d/61-novrin-vpn-untrusted" "${BUILD}" \
-    && grep -qF '/usr/share/polkit-1/actions/org.novrin.vpn.policy' "${BUILD}" \
-    && grep -qF '/usr/share/polkit-1/rules.d/49-novrin-vpn.rules' "${BUILD}" \
-    && grep -qx 'systemctl enable novrin-vpn-killswitch.service' "${BUILD}" && grep -qF '/usr/sbin/nft' "${BUILD}"
-result "build.sh installs the command, helper, dispatcher, polkit files and unit, and checks nft" $?
 
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]
