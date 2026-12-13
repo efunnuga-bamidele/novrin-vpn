@@ -2,8 +2,9 @@
 # novrin-vpn: Novrin VPN, one app for NordVPN and Surfshark.
 #   status                              key=value: state, provider, server, country, ip, since,
 #                                       killswitch, autoconnect_untrusted, reconnect_last, nordvpn,
-#                                       surfshark_profiles, last_label (the last choice, "_" as spaces;
-#                                       for "Surfshark Auto" the location it was built for)
+#                                       surfshark_profiles, last_provider and last_label (the last
+#                                       choice, "_" as spaces; for "Surfshark Auto" the location it
+#                                       was built for; both empty when connect last would refuse it)
 #   providers                           nordvpn<TAB>Ready|Sign in needed|Not installed
 #                                       surfshark<TAB>Ready|Add a config|App only
 #   countries nordvpn                   NordVPN's countries, one per line
@@ -514,7 +515,7 @@ ks_loaded() {  # the kill switch table is really in place (the boot flag only sa
 }
 status() {
     local state=disconnected provider=none server="" country="" ip="" since="" ks=off nord=missing
-    local active name up auto reconnect target label
+    local active name up auto reconnect target label last_provider
     if nord_installed; then
         nord_load
         state="$(nord_state)"
@@ -548,13 +549,17 @@ status() {
     ks_loaded && ks=on
     auto="$(conf_get autoconnect_untrusted)"; [[ "${auto}" == on ]] || auto=off
     reconnect=off; reconnect_last_on && reconnect=on
-    target="$(conf_get last_target)"; label=""
-    case "$(conf_get last_provider)" in
-        nordvpn) label="${target}" ;;
-        surfshark)  # a list location goes through "Surfshark Auto": its label is that location
-            label="${target}"
-            [[ "${target}" == "${AUTO}" && -n "$(conf_get surfshark_auto)" ]] && label="$(conf_get surfshark_auto)" ;;
-    esac
+    target="$(conf_get last_target)"; label=""; last_provider="$(conf_get last_provider)"
+    # Only a place connect last would accept is offered as a label.
+    if [[ "${last_provider}" == nordvpn || "${last_provider}" == surfshark ]] && [[ "${target}" =~ ${TARGET_RE} ]]; then
+        label="${target}"
+        # a list location goes through "Surfshark Auto": its label is that location
+        if [[ "${last_provider}" == surfshark && "${target}" == "${AUTO}" && -n "$(conf_get surfshark_auto)" ]]; then
+            label="$(conf_get surfshark_auto)"
+        fi
+    else
+        last_provider=""
+    fi
     echo "state=${state}"
     echo "provider=${provider}"
     echo "server=${server}"
@@ -566,6 +571,7 @@ status() {
     echo "reconnect_last=${reconnect}"
     echo "nordvpn=${nord}"
     echo "surfshark_profiles=$(surfshark_profiles | grep -c .)"
+    echo "last_provider=${last_provider}"
     echo "last_label=${label//_/ }"
 }
 providers() {

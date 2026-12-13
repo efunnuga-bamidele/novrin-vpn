@@ -41,8 +41,11 @@ PlasmoidItem {
     readonly property string shownProvider: provider !== "" ? provider
         : vpnStatus.provider === "nordvpn" || vpnStatus.provider === "surfshark" ? vpnStatus.provider
         : providers.surfshark === "Ready" && providers.nordvpn !== "Ready" ? "surfshark" : "nordvpn"
-    // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with.
-    readonly property bool canConnect: shownProvider === "nordvpn" ? providers.nordvpn === "Ready"
+    // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with. Quick Connect
+    // goes to the last provider (status last_provider), which need not be the one shown.
+    readonly property string connectProvider: quickLast && (vpnStatus.last_provider === "nordvpn" || vpnStatus.last_provider === "surfshark")
+        ? vpnStatus.last_provider : shownProvider
+    readonly property bool canConnect: connectProvider === "nordvpn" ? providers.nordvpn === "Ready"
         : profiles.length > 0
     // Quick Connect goes back to the last choice (novrin-vpn connect last) when reconnect_last is on,
     // a choice is recorded (its label, display only) and nothing has been chosen here.

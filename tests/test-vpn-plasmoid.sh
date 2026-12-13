@@ -111,12 +111,63 @@ if ((main.match(/"connect", "last"/g) || []).length !== 1) bad.push("connect las
 if (!/function toggleConnection\(\) \{\s*if \(store\.vpnState === "disconnected"\) store\.quickConnect\(\);/.test(full)) bad.push("toggleConnection does not quick-connect");
 const text = 'view.store.quickLast ? i18n("Connect to %1", view.store.lastLabel) : i18n("Connect")';
 if (!full.includes("readonly property string connectText: " + text)) bad.push("no connectText");
-if (!full.includes('text: view.store.vpnState === "disconnected" ? view.connectText : i18n("Disconnect")')) bad.push("the hero button does not say connectText");
+if (!full.includes('text: view.store.vpnState === "disconnected" ? view.heroConnectText : i18n("Disconnect")')) bad.push("the hero button does not say heroConnectText");
 if (!full.includes('Accessible.name: view.connected ? i18n("Disconnect") : view.connectText')) bad.push("the popup switch does not say connectText");
 bad.forEach(b => console.log("    " + b));
 process.exit(bad.length ? 1 : 0);
 JS
 result "Quick Connect: connect last, labelled \"Connect to <last_label>\" only with reconnect_last on and nothing chosen" $?
+
+# Quick Connect's enabled state follows the LAST provider (status last_provider), not the shown one;
+# without Quick Connect it is the shown provider's, as before.
+node - "${UI}" <<'JS'
+const fs = require("fs");
+const main = fs.readFileSync(process.argv[2] + "/main.qml", "utf8");
+const bad = [];
+const prop = name => { const m = main.match(new RegExp("readonly property \\w+ " + name + ":([^\\n]*(?:\\n(?!    (?:readonly|property|function|//|\\n)|\\s*\\n)[^\\n]*)*)")); return m ? m[1].trim() : null; };
+const cp = prop("connectProvider"), cc = prop("canConnect");
+if (!cp || !cc) bad.push("connectProvider or canConnect missing");
+else {
+    const f = new Function("quickLast", "vpnStatus", "shownProvider", "providers", "profiles",
+        "const connectProvider = " + cp + "; return " + cc);
+    const run = (q, last, shown, nord, profs) => f(q, { last_provider: last }, shown, { nordvpn: nord }, profs);
+    [[true, "nordvpn", "surfshark", "Ready", [], true],        // last is NordVPN, ready; Surfshark shown with no profiles
+     [true, "surfshark", "nordvpn", "Ready", [], false],       // last is Surfshark with no profiles; NordVPN shown ready
+     [true, "surfshark", "nordvpn", "Sign in needed", ["uk-lon"], true],
+     [false, "surfshark", "nordvpn", "Ready", [], true],       // not quick: the shown provider decides
+     [false, "nordvpn", "surfshark", "Ready", [], false],
+     [true, "", "nordvpn", "Ready", [], true]]                 // no last provider reported: the shown one
+        .forEach(([q, last, shown, nord, profs, want]) => { if (run(q, last, shown, nord, profs) !== want) bad.push(`canConnect(quick ${q}, last "${last}", shown "${shown}", nord "${nord}", ${profs.length} profiles) is not ${want}`); });
+}
+if (!/enabled: root\.acting === "" && root\.statusError === "" && \(root\.vpnState !== "disconnected" \|\| root\.canConnect\)/.test(main)) bad.push("the tray Connect does not follow canConnect");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "Quick Connect: the button's enabled state follows the last provider's readiness, else the shown one's" $?
+
+# The hero says "Connect to <place>" only when it fits the label's width in two lines at its font
+# (a hidden twin Label measures it: no character counts); else the plain "Connect".
+node - "${UI}" <<'JS'
+const fs = require("fs");
+const full = fs.readFileSync(process.argv[2] + "/FullView.qml", "utf8");
+const bad = [];
+const probe = full.match(/PC3\.Label \{\s*id: fitProbe([\s\S]*?)\n\s*\}/);
+if (!probe) bad.push("no fitProbe label");
+else {
+    if (!/visible: false/.test(probe[1])) bad.push("fitProbe is visible");
+    if (!/width: hero\.diameter - view\.gu/.test(probe[1])) bad.push("fitProbe is not the label's width");
+    if (!/wrapMode: Text\.Wrap/.test(probe[1]) || /maximumLineCount/.test(probe[1])) bad.push("fitProbe does not wrap freely");
+    if (!/text: view\.connectText/.test(probe[1])) bad.push("fitProbe does not measure connectText");
+    if (!/font\.pixelSize: Math\.round\(view\.gu \* 0\.78\)/.test(probe[1]) || !/font\.weight: Font\.Bold/.test(probe[1])) bad.push("fitProbe is not at the label's font");
+}
+if (!/readonly property bool labelFits: fitProbe\.lineCount <= 2 && fitProbe\.contentWidth <= fitProbe\.width/.test(full)) bad.push("no labelFits from lineCount and contentWidth");
+if (!full.includes('readonly property string heroConnectText: hero.labelFits ? connectText : i18n("Connect")')) bad.push("no heroConnectText fallback to Connect");
+if (!full.includes('text: view.store.vpnState === "disconnected" ? view.heroConnectText : i18n("Disconnect")')) bad.push("the hero button does not say heroConnectText");
+if (!full.includes('Accessible.name: view.connected ? i18n("Disconnect") : view.connectText')) bad.push("the popup switch lost its full name");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "hero button: \"Connect to <place>\" only when the fit check passes (hidden twin label), else \"Connect\"" $?
 
 # Settings: the switch "Reconnect to my last country", built as the open Wi-Fi one, runs
 # novrin-vpn reconnect-last on|off.

@@ -29,6 +29,8 @@ Item {
     readonly property bool canConnect: store.canConnect
     // Quick Connect's word: where it goes back to, when it goes back to the last choice.
     readonly property string connectText: view.store.quickLast ? i18n("Connect to %1", view.store.lastLabel) : i18n("Connect")
+    // The hero says "Connect to <place>" only when that fits its label (hero.labelFits); else "Connect".
+    readonly property string heroConnectText: hero.labelFits ? connectText : i18n("Connect")
     // The state's colour: green connected, amber connecting, the accent otherwise.
     readonly property color stateColor: connected ? Kirigami.Theme.positiveTextColor
         : connecting ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.highlightColor
@@ -498,13 +500,25 @@ Item {
                                     id: hero
                                     Layout.alignment: Qt.AlignHCenter
                                     accent: view.stateColor
-                                    text: view.store.vpnState === "disconnected" ? view.connectText : i18n("Disconnect")
+                                    text: view.store.vpnState === "disconnected" ? view.heroConnectText : i18n("Disconnect")
+                                    // Whether connectText wraps within two lines at the label's width and font.
+                                    readonly property bool labelFits: fitProbe.lineCount <= 2 && fitProbe.contentWidth <= fitProbe.width
                                     busy: view.connecting
                                     enabled: !view.busy && (view.store.vpnState !== "disconnected" || view.canConnect)
                                     onClicked: view.toggleConnection()
                                     // An icon over the word, sized for "Disconnect" to fit the face; a
                                     // "Connect to" place wraps to a second line, elided past it.
                                     contentItem: Item {
+                                        // The label's twin, unseen and unlimited, to measure connectText.
+                                        PC3.Label {
+                                            id: fitProbe
+                                            visible: false
+                                            width: hero.diameter - view.gu
+                                            wrapMode: Text.Wrap
+                                            text: view.connectText
+                                            font.pixelSize: Math.round(view.gu * 0.78)
+                                            font.weight: Font.Bold
+                                        }
                                         ColumnLayout {
                                             anchors.centerIn: parent
                                             spacing: Kirigami.Units.smallSpacing

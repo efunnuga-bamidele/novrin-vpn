@@ -516,6 +516,10 @@ for t in 'nordvpn United_Kingdom;reboot' 'nordvpn --help' 'surfshark -x' 'surfsh
             || ! grep -q 'cannot use' <<< "${out}"; then echo "    ${t}: not refused cleanly"; ok=1; fi
 done
 result "connect last refuses a stored target that fails TARGET_RE, passing nothing to nordvpn or nmcli" ${ok}
+last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin'; out="$(run connect last 2>&1)"; rc=$?
+[[ ${rc} -eq 0 ]] && grep -qx 'nmcli connection up id Surfshark Auto' "${LOG}" \
+    && ! grep -qE '^(nordvpn connect|nmcli connection (import|delete|modify))' "${LOG}"
+result "connect last with Surfshark Auto and no saved key brings up the existing profile as it stands" $?
 touch "${STATE}/nord-autoconnect"
 last; run connect nordvpn 'United Kingdom' >/dev/null; rc1=$?
 before 'nordvpn connect United_Kingdom' 'nordvpn set autoconnect on United_Kingdom'; rc2=$?
@@ -548,6 +552,16 @@ last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin
 last last_provider=surfshark last_target=uk-lon 'surfshark_auto=Germany – Berlin'; s2="$(run status)"
 grep -qx 'last_label=Germany – Berlin' <<< "${s1}" && grep -qx 'last_label=uk-lon' <<< "${s2}"
 result "status: last_label is the location Surfshark Auto was built for, else the profile" $?
+ok=0
+for t in 'nordvpn de-fra (udp)' 'surfshark de-fra (udp)' 'surfshark Auto (x)' 'other uk-lon' 'surfshark ' 'nordvpn '; do
+    last "last_provider=${t%% *}" "last_target=${t#* }" 'surfshark_auto=Germany – Berlin'; s1="$(run status)"
+    if ! grep -qx 'last_label=' <<< "${s1}" || ! grep -qx 'last_provider=' <<< "${s1}"; then echo "    ${t}: still offered"; ok=1; fi
+done
+last last_provider=surfshark last_target=Auto 'surfshark_auto=Germany – Berlin'; s1="$(run status)"
+last last_provider=surfshark last_target=Auto; s2="$(run status)"
+grep -qx 'last_provider=surfshark' <<< "${s1}" && grep -qx 'last_label=Germany – Berlin' <<< "${s1}" && grep -qx 'last_label=Auto' <<< "${s2}" \
+    || ok=1
+result "status: last_provider and last_label are empty for a stored place connect last would refuse (bad characters, no target, other provider)" ${ok}
 last
 
 echo "${pass} passed, ${fail} failed"
