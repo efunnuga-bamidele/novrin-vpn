@@ -1,7 +1,9 @@
 #!/usr/bin/bash
 # novrin-vpn: Novrin VPN, one app for NordVPN and Surfshark.
 #   status                              key=value: state, provider, server, country, ip, since,
-#                                       killswitch, autoconnect_untrusted, nordvpn, surfshark_profiles
+#                                       killswitch, autoconnect_untrusted, reconnect_last, nordvpn,
+#                                       surfshark_profiles, last_label (the last choice, "_" as spaces;
+#                                       for "Surfshark Auto" the location it was built for)
 #   providers                           nordvpn<TAB>Ready|Sign in needed|Not installed
 #                                       surfshark<TAB>Ready|Add a config|App only
 #   countries nordvpn                   NordVPN's countries, one per line
@@ -12,6 +14,8 @@
 #   connect nordvpn [COUNTRY]           the fastest server when no country is given
 #   connect surfshark LOCATION|PROFILE  a location from the list goes through the profile
 #                                       "Surfshark Auto" (device wgssauto), rebuilt for each location
+#   connect last                        the last provider and target (Quick Connect); NordVPN's
+#                                       fastest server when nothing is recorded or reconnect_last is off
 #   disconnect                          whichever VPN is up
 #   surfshark import FILE.conf          a WireGuard file from Surfshark's website becomes the
 #                                       NetworkManager profile "Surfshark <name>" (not started
@@ -30,13 +34,16 @@
 #   killswitch on|off                   NordVPN's own kill switch, or for Surfshark the nftables
 #                                       kill switch of /usr/libexec/novrin-vpn-killswitch (pkexec)
 #   autoconnect-untrusted on|off        connect the last VPN used when an open Wi-Fi network comes up
+#   reconnect-last on|off               connect last reconnects the last choice (default on); after a
+#                                       NordVPN country connects, NordVPN's own auto-connect follows it,
+#                                       when that auto-connect is already enabled
 # One VPN at a time: connecting one disconnects the other first, and a kill switch that is on moves
 # with it. Surfshark has no command line on Linux, so Surfshark here means WireGuard profiles made
 # from the files Surfshark's website generates; the Surfshark app stays available beside them.
 # Every Surfshark WireGuard location shares the account's key pair, so one imported file reaches
 # them all: only the server's public key and endpoint differ, and those come from the list.
-# Settings: ~/.config/novrin/vpn.conf (autoconnect_untrusted, last_provider, last_target,
-# surfshark_auto: the location "Surfshark Auto" was last built for).
+# Settings: ~/.config/novrin/vpn.conf (autoconnect_untrusted, reconnect_last, last_provider,
+# last_target, surfshark_auto: the location "Surfshark Auto" was last built for).
 # Exit status: 0 done, 1 failed, 2 unknown command.
 set -uo pipefail
 
@@ -69,12 +76,13 @@ LONG="timeout 60"
 usage() {
     echo "usage: novrin-vpn status|providers|disconnect" >&2
     echo "       novrin-vpn countries nordvpn|surfshark" >&2
-    echo "       novrin-vpn connect nordvpn [COUNTRY] | connect surfshark LOCATION|PROFILE" >&2
+    echo "       novrin-vpn connect nordvpn [COUNTRY] | connect surfshark LOCATION|PROFILE | connect last" >&2
     echo "       novrin-vpn surfshark import FILE.conf|forget-file FILE.conf|remove PROFILE" >&2
     echo "       novrin-vpn surfshark sync|forget-key" >&2
     echo "       novrin-vpn open-app nordvpn|surfshark" >&2
     echo "       novrin-vpn killswitch on|off" >&2
     echo "       novrin-vpn autoconnect-untrusted on|off" >&2
+    echo "       novrin-vpn reconnect-last on|off" >&2
     exit 2
 }
 err() { echo "novrin-vpn: $*" >&2; }
@@ -89,6 +97,7 @@ conf_get() {  # KEY: its value, or nothing (the file is read, never sourced)
     [[ -r "${CONF}" ]] || return 0
     sed -n "s/^$1=//p" "${CONF}" | tail -n 1
 }
+reconnect_last_on() { [[ "$(conf_get reconnect_last)" != off ]]; }  # unset means on
 conf_set() {  # KEY VALUE
     local dir tmp
     dir="$(dirname "${CONF}")"
@@ -127,6 +136,7 @@ nord_login() {  # installed-loggedin, installed-loggedout or missing
     fi
 }
 nord_killswitch() { nord_installed && ${T} nordvpn settings 2>/dev/null | nord_clean | grep -qiE '^kill ?switch: *enabled'; }
+nord_autoconnect() { ${T} nordvpn settings 2>/dev/null | nord_clean | grep -qiE '^auto-? ?connect: *enabled'; }
 uptime_seconds() {  # "1 day 2 hours 3 minutes 4 seconds" -> seconds
     local -a w
     local i total=0
@@ -504,7 +514,7 @@ ks_loaded() {  # the kill switch table is really in place (the boot flag only sa
 }
 status() {
     local state=disconnected provider=none server="" country="" ip="" since="" ks=off nord=missing
-    local active name up auto
+    local active name up auto reconnect target label
     if nord_installed; then
         nord_load
         state="$(nord_state)"
@@ -537,6 +547,14 @@ status() {
     fi
     ks_loaded && ks=on
     auto="$(conf_get autoconnect_untrusted)"; [[ "${auto}" == on ]] || auto=off
+    reconnect=off; reconnect_last_on && reconnect=on
+    target="$(conf_get last_target)"; label=""
+    case "$(conf_get last_provider)" in
+        nordvpn) label="${target}" ;;
+        surfshark)  # a list location goes through "Surfshark Auto": its label is that location
+            label="${target}"
+            [[ "${target}" == "${AUTO}" && -n "$(conf_get surfshark_auto)" ]] && label="$(conf_get surfshark_auto)" ;;
+    esac
     echo "state=${state}"
     echo "provider=${provider}"
     echo "server=${server}"
@@ -545,8 +563,10 @@ status() {
     echo "since=${since}"
     echo "killswitch=${ks}"
     echo "autoconnect_untrusted=${auto}"
+    echo "reconnect_last=${reconnect}"
     echo "nordvpn=${nord}"
     echo "surfshark_profiles=$(surfshark_profiles | grep -c .)"
+    echo "last_label=${label//_/ }"
 }
 providers() {
     local nord=missing
@@ -593,6 +613,13 @@ connect_nordvpn() {  # [COUNTRY]
     fi
     nord_clean <<< "${out}"
     remember nordvpn "${country}"
+    nord_follow "${country}"
+}
+nord_follow() {  # COUNTRY: NordVPN's own auto-connect follows it, when already enabled (never turned on here)
+    [[ -n "$1" ]] && reconnect_last_on && nord_autoconnect || return 0
+    ${T} nordvpn set autoconnect on "$1" >/dev/null 2>&1 \
+        || err "warning: connected, but NordVPN's auto-connect still points elsewhere: it did not accept ${1//_/ }."
+    return 0
 }
 connect_surfshark() {  # LOCATION|PROFILE
     local name shown ks_moves=0
@@ -623,6 +650,24 @@ connect_surfshark() {  # LOCATION|PROFILE
     mkdir -p "${RUNTIME}" && printf '%s %s\n' "${name}" "$(date +%s)" > "${RUNTIME}/surfshark-since"
     echo "Connected to Surfshark (${shown})."
     remember surfshark "${name}"
+}
+connect_last() {  # Quick Connect: the last provider and target, else NordVPN's fastest server
+    local provider target loc
+    provider="$(conf_get last_provider)"; target="$(conf_get last_target)"
+    if ! reconnect_last_on || [[ -z "${target}" ]] || [[ "${provider}" != nordvpn && "${provider}" != surfshark ]]; then
+        connect_nordvpn; return
+    fi
+    [[ "${target}" =~ ${TARGET_RE} ]] \
+        || { err "The last VPN choice \"${target}\" has characters Novrin cannot use; choose a location instead."; return 1; }
+    if [[ "${provider}" == nordvpn ]]; then connect_nordvpn "${target}"; return; fi
+    # "Surfshark Auto" is rebuilt for the list location it was last built for, as connect surfshark
+    # LOCATION does; without the key or the list, the profile as it stands.
+    loc="$(conf_get surfshark_auto)"
+    if [[ "${target}" == "${AUTO}" && -n "${loc}" && -r "${SS_KEY}" ]] && ss_find "${loc}" >/dev/null; then
+        connect_surfshark "${loc}"
+    else
+        connect_surfshark "${target}"
+    fi
 }
 disconnect() {
     local done=0
@@ -706,6 +751,7 @@ case "${1:-}" in
         case "${2:-}" in
             nordvpn) [[ $# -le 3 ]] || usage; connect_nordvpn "${3:-}" ;;
             surfshark) [[ $# -eq 3 ]] || usage; connect_surfshark "$3" ;;
+            last) [[ $# -eq 2 ]] || usage; connect_last ;;
             *) usage ;;
         esac ;;
     disconnect) [[ $# -eq 1 ]] || usage; disconnect ;;
@@ -721,5 +767,6 @@ case "${1:-}" in
     open-app) [[ $# -eq 2 && ( "$2" == nordvpn || "$2" == surfshark ) ]] || usage; open_app "$2" ;;
     killswitch) [[ $# -eq 2 && ( "$2" == on || "$2" == off ) ]] || usage; killswitch "$2" ;;
     autoconnect-untrusted) [[ $# -eq 2 && ( "$2" == on || "$2" == off ) ]] || usage; autoconnect_untrusted "$2" ;;
+    reconnect-last) [[ $# -eq 2 && ( "$2" == on || "$2" == off ) ]] || usage; conf_set reconnect_last "$2" ;;
     *) usage ;;
 esac
