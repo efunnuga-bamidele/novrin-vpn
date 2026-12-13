@@ -230,7 +230,7 @@ out="$(run connect surfshark 'Nowhere – Atlantis' 2>&1)"; rc=$?
 [[ ${rc} -eq 1 ]] && grep -q 'no Surfshark location or profile named Nowhere – Atlantis' <<< "${out}"
 result "connect refuses a name that is neither a list location nor a profile" $?
 : > "${STATE}/nm-profiles"; [[ "$(run providers | grep '^surfshark')" == "$(printf 'surfshark\tReady')" ]]
-result "providers: Surfshark is Ready with a saved key and no profiles" $?
+rc=$?; result "providers: Surfshark is Ready with a saved key and no profiles" "${rc}"
 printf 'Surfshark uk-lon:wireguard\nSurfshark Auto:wireguard\n' > "${STATE}/nm-profiles"
 : > "${LOG}"; run surfshark forget-key >/dev/null; rc=$?
 [[ ${rc} -eq 0 && ! -e "${SSKEY}" ]] && grep -qx "shred -u -- ${SSKEY}" "${LOG}" && grep -qx 'nmcli connection delete id Surfshark Auto' "${LOG}" \
@@ -307,7 +307,7 @@ result "forward chain: routed traffic (VMs, containers, Waydroid) leaves only th
 [[ ${rc} -eq 0 && ! -e "${STATE}/nft-table" && ! -e "${R}/etc/novrin/vpn/killswitch-on" ]] \
     && grep -qx 'nft delete table inet novrin_killswitch' "${LOG}"
 result "killswitch off removes the table and the boot flag" $?
-helper restore; [[ ! -e "${STATE}/nft-table" ]]; result "restore does nothing without the boot flag" $?
+helper restore; [[ ! -e "${STATE}/nft-table" ]]; rc=$?; result "restore does nothing without the boot flag" "${rc}"
 mkdir -p "${R}/etc/novrin/vpn"; : > "${R}/etc/novrin/vpn/killswitch-on"
 helper restore 2>/dev/null && [[ -e "${STATE}/nft-table" ]]; result "restore loads the table when the boot flag is set" $?
 helper off
@@ -410,13 +410,13 @@ echo limited > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
 reset_vpns; dispatch u-open up; ! connects; result "limited connectivity: no VPN connect" $?
 echo full > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
 reset_vpns; dispatch u-open up; [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]]
-result "full connectivity: the VPN connects on up" $?
+rc=$?; result "full connectivity: the VPN connects on up" "${rc}"
 echo portal > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
 reset_vpns; dispatch u-open up; change PORTAL; change LIMITED; n0="$(ups)"
 change FULL; n1="$(ups)"
 : > "${STATE}/nm-active"; change FULL; change FULL; n2="$(ups)"
 [[ "${n0}" -eq 0 && "${n1}" -eq 1 && "${n2}" -eq 1 && ! -e "${PENDING}" ]]
-result "portal, then a change to FULL: the VPN connects once (later FULL changes connect nothing)" $?
+rc=$?; result "portal, then a change to FULL: the VPN connects once (later FULL changes connect nothing)" "${rc}"
 reset_vpns; change FULL; ! connects; result "a change to FULL without a waiting network connects nothing" $?
 reset_vpns; dispatch u-open up; CONNECTION_UUID=u-open bash "${DISPATCHER}" wlp2s0 down; change FULL
 ! connects && [[ ! -e "${PENDING}" ]]
@@ -425,7 +425,7 @@ reset_vpns; dispatch u-wpa up; change FULL; ! connects && [[ ! -e "${PENDING}" ]
 result "WPA Wi-Fi behind a portal: nothing waits, nothing connects" $?
 echo unknown > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
 reset_vpns; dispatch u-open up; [[ "$(ups)" -eq 1 ]]
-result "connectivity checking off (unknown): the VPN connects on up, as before" $?
+rc=$?; result "connectivity checking off (unknown): the VPN connects on up, as before" "${rc}"
 # Kill switch on: exactly as before, the VPN connects on up whatever the connectivity, and the
 # check is not even asked (the kill switch blocks it).
 echo portal > "${STATE}/nm-connectivity"; rm -f "${PENDING}"
@@ -434,9 +434,9 @@ reset_vpns; dispatch u-open up
 [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && ! grep -q '^nmcli networking' "${LOG}"
 result "kill switch on (boot flag): connects on up behind a portal, as before" $?
 ks_off; touch "${STATE}/nft-table"; reset_vpns; dispatch u-open up; [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]]
-result "kill switch on (nftables table loaded): connects on up behind a portal, as before" $?
+rc=$?; result "kill switch on (nftables table loaded): connects on up behind a portal, as before" "${rc}"
 ks_off; echo on > "${STATE}/nord-ks"; reset_vpns; dispatch u-open up; [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]]
-result "kill switch on (NordVPN's own): connects on up behind a portal, as before" $?
+rc=$?; result "kill switch on (NordVPN's own): connects on up behind a portal, as before" "${rc}"
 ks_off; touch "${STATE}/nord-settings-timeout"; reset_vpns; dispatch u-open up
 [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && grep -qx 'nordvpn settings' "${LOG}" && ! grep -q '^nmcli networking' "${LOG}"
 result "nordvpn settings times out (kill switch unknown): connects on up behind a portal, as before" $?

@@ -38,7 +38,7 @@ Recommends:     flatpak
 %description
 One app for NordVPN and Surfshark on Novrin: a Plasma system tray widget
 that also opens as a window from the Start menu, and the novrin-vpn command
-it runs. A kill switch for Surfshark (an nftables table loaded by a root
+it runs. A kill switch for Surfshark (firewall rules loaded by a root
 helper behind polkit) is put back at boot, and a NetworkManager dispatcher
 connects the chosen VPN when an open Wi-Fi network comes up.
 
