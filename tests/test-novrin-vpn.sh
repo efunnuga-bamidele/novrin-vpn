@@ -100,12 +100,12 @@ before() {  # before A B: the first log line equal to A comes before the first e
 
 # --- status -----------------------------------------------------------------------------------
 printf '\r-\r  \rStatus: Connected\nHostname: de1.nordvpn.com\nServer: Germany #1\nCountry: Germany\nIP: 198.51.100.7\nUptime: 1 hour 2 minutes 3 seconds\n' > "${STATE}/nord-status"
-now="$(date +%s)"; out="$(run status)"
+before_s="$(date +%s)"; out="$(run status)"; after_s="$(date +%s)"
 since="$(sed -n 's/^since=//p' <<< "${out}")"
 grep -qx 'state=connected' <<< "${out}" && grep -qx 'provider=nordvpn' <<< "${out}" && grep -qx 'server=Germany #1' <<< "${out}" \
     && grep -qx 'country=Germany' <<< "${out}" && grep -qx 'ip=198.51.100.7' <<< "${out}" \
     && grep -qx 'nordvpn=installed-loggedin' <<< "${out}" && [[ "${since}" =~ ^[0-9]+$ ]] \
-    && (( now - since >= 3723 && now - since <= 3733 ))
+    && (( since >= before_s - 3723 && since <= after_s - 3723 ))  # status reads the clock between the two
 result "status reads NordVPN connected: server, country, IP, and since from its uptime (spinner ignored)" $?
 echo "Status: Disconnected" > "${STATE}/nord-status"
 out="$(run status)"
