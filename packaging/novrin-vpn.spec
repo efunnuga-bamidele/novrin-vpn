@@ -1,0 +1,104 @@
+# Version comes from the VERSION file: scripts/build-rpm.sh passes --define "version X.Y.Z" and
+# makes Source0 with git archive.
+%{!?version:%{error:build with scripts/build-rpm.sh, which passes --define "version X.Y.Z"}}
+%global plasmoiddir %{_datadir}/plasma/plasmoids/org.novrin.vpn
+
+Name:           novrin-vpn
+Version:        %{version}
+Release:        1
+Summary:        NordVPN and Surfshark for Novrin, with a kill switch
+License:        MIT
+URL:            https://github.com/efunnuga-bamidele/novrin-vpn
+Source0:        %{name}-%{version}.tar.gz
+BuildArch:      noarch
+
+BuildRequires:  systemd-rpm-macros
+%{?systemd_requires}
+# What the command, the root helper, the dispatcher, the boot unit and the widget run.
+Requires:       bash
+Requires:       coreutils
+Requires:       curl
+Requires:       findutils
+Requires:       gawk
+Requires:       glibc-common
+Requires:       grep
+Requires:       NetworkManager
+Requires:       nftables
+Requires:       plasma-workspace
+Requires:       plasma5support
+Requires:       polkit
+Requires:       python3
+Requires:       sed
+Requires:       systemd
+Requires:       util-linux-core
+# Only "novrin-vpn open-app surfshark" uses it, and says so when it is missing. NordVPN is not a
+# dependency: Novrin installs it, and the command reports "Not installed" without it.
+Recommends:     flatpak
+
+%description
+One app for NordVPN and Surfshark on Novrin: a Plasma system tray widget
+that also opens as a window from the Start menu, and the novrin-vpn command
+it runs. A kill switch for Surfshark (an nftables table loaded by a root
+helper behind polkit) is put back at boot, and a NetworkManager dispatcher
+connects the chosen VPN when an open Wi-Fi network comes up.
+
+%prep
+%setup -q
+
+%build
+# Nothing to build: shell scripts, QML and data files.
+
+%install
+install -D -m 0755 linux/bin/novrin-vpn %{buildroot}%{_bindir}/novrin-vpn
+install -D -m 0755 linux/libexec/novrin-vpn-killswitch %{buildroot}%{_libexecdir}/novrin-vpn-killswitch
+install -D -m 0755 linux/networkmanager/61-novrin-vpn-untrusted %{buildroot}%{_prefix}/lib/NetworkManager/dispatcher.d/61-novrin-vpn-untrusted
+install -D -m 0644 linux/polkit/org.novrin.vpn.policy %{buildroot}%{_datadir}/polkit-1/actions/org.novrin.vpn.policy
+install -D -m 0644 linux/polkit/49-novrin-vpn.rules %{buildroot}%{_datadir}/polkit-1/rules.d/49-novrin-vpn.rules
+install -D -m 0644 linux/systemd/novrin-vpn-killswitch.service %{buildroot}%{_unitdir}/novrin-vpn-killswitch.service
+install -D -m 0644 packaging/80-novrin-vpn.preset %{buildroot}%{_presetdir}/80-novrin-vpn.preset
+install -D -m 0644 linux/applications/org.novrin.vpn.desktop %{buildroot}%{_datadir}/applications/org.novrin.vpn.desktop
+# Every file of the widget's tree, as the OS image's install_plasmoid does. A new file not listed
+# in %%files stops the build (installed but unpackaged).
+find linux/plasmoid/org.novrin.vpn -type f -print0 | while IFS= read -r -d '' src; do
+    install -D -m 0644 "${src}" "%{buildroot}%{plasmoiddir}/${src#linux/plasmoid/org.novrin.vpn/}"
+done
+
+%post
+%systemd_post novrin-vpn-killswitch.service
+
+%preun
+%systemd_preun novrin-vpn-killswitch.service
+
+%postun
+# No restart on upgrade: the unit is a boot-time oneshot.
+%systemd_postun novrin-vpn-killswitch.service
+
+%files
+%license LICENSE
+%doc README.md CHANGELOG.md
+%{_bindir}/novrin-vpn
+%{_libexecdir}/novrin-vpn-killswitch
+%{_prefix}/lib/NetworkManager/dispatcher.d/61-novrin-vpn-untrusted
+%{_datadir}/polkit-1/actions/org.novrin.vpn.policy
+%{_datadir}/polkit-1/rules.d/49-novrin-vpn.rules
+%{_unitdir}/novrin-vpn-killswitch.service
+%{_presetdir}/80-novrin-vpn.preset
+%{_datadir}/applications/org.novrin.vpn.desktop
+%dir %{plasmoiddir}
+%dir %{plasmoiddir}/contents
+%dir %{plasmoiddir}/contents/ui
+%dir %{plasmoiddir}/contents/ui/kit
+%{plasmoiddir}/metadata.json
+%{plasmoiddir}/contents/ui/FullView.qml
+%{plasmoiddir}/contents/ui/main.qml
+%{plasmoiddir}/contents/ui/kit/Backdrop.qml
+%{plasmoiddir}/contents/ui/kit/ChoiceCard.qml
+%{plasmoiddir}/contents/ui/kit/GlassCard.qml
+%{plasmoiddir}/contents/ui/kit/HeroButton.qml
+%{plasmoiddir}/contents/ui/kit/SectionHeader.qml
+%{plasmoiddir}/contents/ui/kit/SidebarButton.qml
+%{plasmoiddir}/contents/ui/kit/StatTile.qml
+
+%changelog
+* Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.0.0-1
+- First package: the files the Novrin OS image installs, at the same paths

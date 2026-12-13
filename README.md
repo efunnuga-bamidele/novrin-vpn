@@ -38,7 +38,7 @@ Run `novrin-vpn` with no arguments for its commands.
 ```
 bash tests/test-novrin-vpn.sh
 bash tests/test-vpn-plasmoid.sh
-shellcheck linux/bin/* linux/libexec/* linux/networkmanager/* tests/*.sh
+shellcheck linux/bin/* linux/libexec/* linux/networkmanager/* tests/*.sh scripts/*.sh
 ```
 
 The tests use stand-ins for `nordvpn`, `nmcli`, `pkexec`, `nft` and the rest in a temporary
@@ -47,6 +47,11 @@ folder, so they change nothing on the machine. Each prints `ok` or `FAIL` per ca
 
 How the Novrin OS image installs and places the app is checked in the OS repository
 ([docs/os-side-checks.md](docs/os-side-checks.md)).
+
+## Building the RPM
+
+`scripts/build-rpm.sh` builds `dist/novrin-vpn-VERSION-1.noarch.rpm` from the committed tree (needs `rpmbuild`, `systemd-rpm-macros` and `git`).
+CI builds it in Fedora 45 and checks it with `scripts/check-rpm.sh` against `packaging/files-expected.txt`; a `vX.Y.Z` tag matching `VERSION` makes a release.
 
 ## Design
 
