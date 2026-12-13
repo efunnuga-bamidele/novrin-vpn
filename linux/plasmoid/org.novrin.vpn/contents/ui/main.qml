@@ -1,9 +1,9 @@
 // Novrin VPN: a system tray entry to connect NordVPN or Surfshark (WireGuard configs), pick a
-// location, and set the kill switch and auto-connect on open Wi-Fi. The work is done by
-// /usr/bin/novrin-vpn, which prints key=value lines (status) or one item per line; this file runs
-// it through the wrapper vpn only, and keeps the results. Status is read once when the plasmoid
-// loads (for the tray icon's colour), when the popup opens, and while it is open every 5 s when
-// connecting, otherwise every 30 s; never while it is closed.
+// location, and set the kill switch, auto-connect on open Wi-Fi and reconnecting to the last
+// country. The work is done by /usr/bin/novrin-vpn, which prints key=value lines (status) or one
+// item per line; this file runs it through the wrapper vpn only, and keeps the results. Status is
+// read once when the plasmoid loads (for the tray icon's colour), when the popup opens, and while
+// it is open every 5 s when connecting, otherwise every 30 s; never while it is closed.
 // Opened on its own by `plasmawindowed org.novrin.vpn` (org.novrin.vpn.desktop, or the popup's
 // Open Novrin VPN button, which runs it through openWindow); there it is a full app window.
 // Original Novrin work.
@@ -44,6 +44,10 @@ PlasmoidItem {
     // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with.
     readonly property bool canConnect: shownProvider === "nordvpn" ? providers.nordvpn === "Ready"
         : profiles.length > 0
+    // Quick Connect goes back to the last choice (novrin-vpn connect last) when reconnect_last is on,
+    // a choice is recorded (its label, display only) and nothing has been chosen here.
+    readonly property string lastLabel: vpnStatus.reconnect_last === "on" ? (vpnStatus.last_label || "") : ""
+    readonly property bool quickLast: provider === "" && location === "" && lastLabel !== ""
 
     Plasmoid.icon: vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"
     Plasmoid.status: blocked ? PlasmaCore.Types.NeedsAttentionStatus : PlasmaCore.Types.ActiveStatus
@@ -149,15 +153,22 @@ PlasmoidItem {
         const country = location;
         const profile = location !== "" ? location : (profiles[0] || "");
         if (!act("connect")) return;
-        const done = answer => {
-            root.acting = "";
-            root.messageOk = answer.code === 0;
-            root.message = answer.code === 0 ? "" : (answer.stderr || i18n("The VPN could not connect."));
-            root.refreshAll();
-        };
-        if (which === "surfshark") vpn(["connect", "surfshark", profile], done);
-        else if (country === "") vpn(["connect", "nordvpn"], done);
-        else vpn(["connect", "nordvpn", country], done);
+        if (which === "surfshark") vpn(["connect", "surfshark", profile], connectDone);
+        else if (country === "") vpn(["connect", "nordvpn"], connectDone);
+        else vpn(["connect", "nordvpn", country], connectDone);
+    }
+    // Quick Connect (the main Connect button, the popup's switch, the tray menu's Connect): the last
+    // provider and place; otherwise connect(), the chosen or default one.
+    function quickConnect() {
+        if (!quickLast) { connect(); return; }
+        if (!act("connect")) return;
+        vpn(["connect", "last"], connectDone);
+    }
+    function connectDone(answer) {
+        root.acting = "";
+        root.messageOk = answer.code === 0;
+        root.message = answer.code === 0 ? "" : (answer.stderr || i18n("The VPN could not connect."));
+        root.refreshAll();
     }
     function disconnect() {
         if (!act("disconnect")) return;
@@ -215,6 +226,13 @@ PlasmoidItem {
         if (on) vpn(["autoconnect-untrusted", "on"], done);
         else vpn(["autoconnect-untrusted", "off"], done);
     }
+    function setReconnectLast(on) {
+        if (!act("reconnect-last")) return;
+        const done = finished(i18n("Reconnect to my last country"), on ? i18n("Connect will go back to your last country.")
+                                                                    : i18n("Connect will use the place chosen here, or the fastest server."));
+        if (on) vpn(["reconnect-last", "on"], done);
+        else vpn(["reconnect-last", "off"], done);
+    }
 
     // While the popup is open: every 5 s while connecting, otherwise every 30 s. Closed: nothing runs.
     Timer {
@@ -235,7 +253,8 @@ PlasmoidItem {
 
     // The tray icon's right-click menu (the tray builds it from these, after emitting
     // contextualActionsAboutToShow): open the window, Connect or Disconnect, and the kill switch.
-    // Connect goes where the view's Connect goes (connect(): the chosen or default provider and place).
+    // Connect goes where the view's Connect goes (quickConnect(): the last choice, else the chosen or
+    // default provider and place).
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
             text: i18n("Open Novrin VPN")
@@ -246,7 +265,7 @@ PlasmoidItem {
             text: root.vpnState === "disconnected" ? i18n("Connect") : i18n("Disconnect")
             icon.name: root.vpnState === "disconnected" ? "network-connect-symbolic" : "network-disconnect-symbolic"
             enabled: root.acting === "" && root.statusError === "" && (root.vpnState !== "disconnected" || root.canConnect)
-            onTriggered: root.vpnState === "disconnected" ? root.connect() : root.disconnect()
+            onTriggered: root.vpnState === "disconnected" ? root.quickConnect() : root.disconnect()
         },
         PlasmaCore.Action {
             text: root.vpnStatus.killswitch === "on" ? i18n("Kill switch: On") : i18n("Kill switch: Off")

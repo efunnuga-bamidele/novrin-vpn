@@ -38,6 +38,7 @@ CONTRACT = {
     ("disconnect",), ("surfshark", "import", "FILE"), ("surfshark", "forget-file", "FILE"),
     ("surfshark", "remove", "PROFILE"), ("open-app", "nordvpn"), ("open-app", "surfshark"),
     ("killswitch", "on"), ("killswitch", "off"), ("autoconnect-untrusted", "on"), ("autoconnect-untrusted", "off"),
+    ("connect", "last"), ("reconnect-last", "on"), ("reconnect-last", "off"),
 }
 VARS = {"country": "COUNTRY", "profile": "PROFILE", "file": "FILE"}
 src = "\n".join(f.read_text(encoding="utf-8") for f in sorted(pathlib.Path(sys.argv[1]).glob("*.qml")))
@@ -57,6 +58,93 @@ for b in bad: print("   ", b)
 sys.exit(0 if not bad else 1)
 PY
 result "commands: only novrin-vpn (and plasmawindowed org.novrin.vpn), every command line from its contract, all of the contract used" $?
+# The contract's newer lines are the CLI's: its usage lists connect last and reconnect-last on|off.
+grep -q 'connect surfshark LOCATION|PROFILE | connect last" >&2' "${RUNTIME}/bin/novrin-vpn" \
+    && grep -q 'novrin-vpn reconnect-last on|off" >&2' "${RUNTIME}/bin/novrin-vpn"
+result "contract: the CLI's usage has connect last and reconnect-last on|off" $?
+
+# Status: keyValues keeps reconnect_last and last_label (with spaces, or empty when nothing is
+# recorded), and the plasmoid reads both.
+node - "${UI}/main.qml" <<'JS'
+const src = require("fs").readFileSync(process.argv[2], "utf8");
+const body = src.match(/function keyValues\(text\) \{[\s\S]*?\n    \}/)[0];
+const keyValues = new Function(body + "; return keyValues;")();
+const bad = [];
+let kv = keyValues("state=disconnected\nreconnect_last=on\nnordvpn=ok\nlast_label=United Kingdom\n");
+if (kv.reconnect_last !== "on" || kv.last_label !== "United Kingdom") bad.push("on / United Kingdom not kept");
+kv = keyValues("reconnect_last=off\nlast_label=\n");
+if (kv.reconnect_last !== "off" || kv.last_label !== "") bad.push("off / empty label not kept");
+if (!src.includes("vpnStatus.reconnect_last") || !src.includes("vpnStatus.last_label")) bad.push("main.qml does not read reconnect_last and last_label");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "status: reconnect_last and last_label are parsed and read" $?
+
+# Quick Connect (the main Connect button, the popup's switch, the tray menu's Connect): with
+# nothing chosen here and a last choice to go back to (reconnect_last on, a label), it runs
+# novrin-vpn connect last and says "Connect to <label>"; otherwise connect(), as before.
+node - "${UI}" <<'JS'
+const fs = require("fs");
+const main = fs.readFileSync(process.argv[2] + "/main.qml", "utf8");
+const full = fs.readFileSync(process.argv[2] + "/FullView.qml", "utf8");
+const bad = [];
+const expr = name => { const m = main.match(new RegExp("readonly property \\w+ " + name + ": (.*)")); return m ? m[1] : null; };
+const ll = expr("lastLabel"), ql = expr("quickLast");
+if (!ll || !ql) bad.push("lastLabel or quickLast missing");
+else {
+    const lastLabel = new Function("vpnStatus", "return " + ll);
+    [[{ reconnect_last: "on", last_label: "United Kingdom" }, "United Kingdom"],
+     [{ reconnect_last: "off", last_label: "United Kingdom" }, ""],
+     [{ reconnect_last: "on", last_label: "" }, ""], [{}, ""]]
+        .forEach(([st, want]) => { if (lastLabel(st) !== want) bad.push(`lastLabel(${JSON.stringify(st)}) is ${JSON.stringify(lastLabel(st))}, want ${JSON.stringify(want)}`); });
+    const quickLast = new Function("provider", "location", "lastLabel", "return " + ql);
+    [["", "", "France", true], ["", "", "", false], ["nordvpn", "", "France", false], ["", "Germany", "France", false]]
+        .forEach(([p, l, lab, want]) => { if (quickLast(p, l, lab) !== want) bad.push(`quickLast("${p}", "${l}", "${lab}") is not ${want}`); });
+}
+const qc = main.match(/function quickConnect\(\) \{[\s\S]*?\n    \}/);
+if (!qc) bad.push("no quickConnect()");
+else {
+    if (!qc[0].includes("if (!quickLast) { connect(); return; }")) bad.push("quickConnect does not fall back to connect()");
+    if (!qc[0].includes('vpn(["connect", "last"], connectDone)')) bad.push("quickConnect does not run connect last");
+}
+if ((main.match(/"connect", "last"/g) || []).length !== 1) bad.push("connect last is run outside quickConnect");
+if (!/function toggleConnection\(\) \{\s*if \(store\.vpnState === "disconnected"\) store\.quickConnect\(\);/.test(full)) bad.push("toggleConnection does not quick-connect");
+const text = 'view.store.quickLast ? i18n("Connect to %1", view.store.lastLabel) : i18n("Connect")';
+if (!full.includes("readonly property string connectText: " + text)) bad.push("no connectText");
+if (!full.includes('text: view.store.vpnState === "disconnected" ? view.connectText : i18n("Disconnect")')) bad.push("the hero button does not say connectText");
+if (!full.includes('Accessible.name: view.connected ? i18n("Disconnect") : view.connectText')) bad.push("the popup switch does not say connectText");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "Quick Connect: connect last, labelled \"Connect to <last_label>\" only with reconnect_last on and nothing chosen" $?
+
+# Settings: the switch "Reconnect to my last country", built as the open Wi-Fi one, runs
+# novrin-vpn reconnect-last on|off.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+main = (pathlib.Path(sys.argv[1]) / "main.qml").read_text(encoding="utf-8")
+full = (pathlib.Path(sys.argv[1]) / "FullView.qml").read_text(encoding="utf-8")
+bad = []
+if 'CardTitle { text: i18n("Reconnect to my last country") }' not in full: bad.append("no card titled Reconnect to my last country")
+sw = re.search(r'PC3\.Switch \{\s*Accessible\.name: i18n\("Reconnect to my last country"\)(.*?)\n                            \}', full, re.S)
+if not sw: bad.append("no switch named Reconnect to my last country")
+else:
+    for want in ('checked: view.st.reconnect_last === "on"', "enabled: !view.busy", "const want = checked;",
+                 'checked = Qt.binding(() => view.st.reconnect_last === "on");', "view.store.setReconnectLast(want);"):
+        if want not in sw.group(1): bad.append("switch: missing " + want)
+f = re.search(r"function setReconnectLast\(on\) \{(.*?)\n    \}", main, re.S)
+if not f: bad.append("no setReconnectLast")
+else:
+    for want in ('if (!act("reconnect-last")) return;', "finished(", 'if (on) vpn(["reconnect-last", "on"], done);',
+                 'else vpn(["reconnect-last", "off"], done);'):
+        if want not in f.group(1): bad.append("setReconnectLast: missing " + want)
+# It sits with the other settings switches, after open Wi-Fi.
+i, j = full.find('i18n("Auto-connect on open Wi-Fi") }'), full.find('i18n("Reconnect to my last country") }')
+if not (0 <= i < j) or full.find("// --- Settings") > i: bad.append("not on the Settings page after open Wi-Fi")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "settings: Reconnect to my last country switch runs reconnect-last on|off" $?
 
 # Tray icon colours, evaluated: positive connected, neutral connecting, negative when the kill
 # switch is on and the VPN down, the plain text colour when simply disconnected.
@@ -208,7 +296,7 @@ import pathlib, re, sys
 src = (pathlib.Path(sys.argv[1]) / "main.qml").read_text(encoding="utf-8")
 full = (pathlib.Path(sys.argv[1]) / "FullView.qml").read_text(encoding="utf-8")
 WANT = [(("Open Novrin VPN",), "root.openWindow()"),
-        (("Connect", "Disconnect"), 'root.vpnState === "disconnected" ? root.connect() : root.disconnect()'),
+        (("Connect", "Disconnect"), 'root.vpnState === "disconnected" ? root.quickConnect() : root.disconnect()'),
         (("Kill switch: On", "Kill switch: Off"), 'root.setKillswitch(root.vpnStatus.killswitch !== "on")')]
 bad = []
 m = re.search(r"\n    Plasmoid\.contextualActions: \[\n(.*?)\n    \]\n", src, re.S)

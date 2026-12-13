@@ -27,6 +27,8 @@ Item {
     readonly property string chosen: store.shownProvider
     readonly property string readiness: store.providers[chosen] || ""
     readonly property bool canConnect: store.canConnect
+    // Quick Connect's word: where it goes back to, when it goes back to the last choice.
+    readonly property string connectText: view.store.quickLast ? i18n("Connect to %1", view.store.lastLabel) : i18n("Connect")
     // The state's colour: green connected, amber connecting, the accent otherwise.
     readonly property color stateColor: connected ? Kirigami.Theme.positiveTextColor
         : connecting ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.highlightColor
@@ -88,15 +90,18 @@ Item {
     function target() {
         if (connected || connecting)
             return store.providerName(st.provider) + (st.server ? "  ·  " + st.server : "");
+        if (store.quickLast) return store.lastLabel;
         const where = chosenPlace();
         return store.providerName(chosen) + "  ·  " + (where !== "" ? where : i18n("no location yet"));
     }
     function locationValue() {
         if (connected || connecting) return place(st.country || "") || countryOf(st.server || "") || "—";
+        if (store.quickLast) return countryOf(store.lastLabel);
         return chosen === "surfshark" ? (countryOf(chosenPlace()) || "—") : chosenPlace();
     }
     function locationNote() {
         if (connected || connecting) return cityOf(st.server || "") || st.server || store.providerName(st.provider);
+        if (store.quickLast) return cityOf(store.lastLabel) || i18n("Your last choice");
         const city = chosen === "surfshark" ? cityOf(chosenPlace()) : "";
         return store.providerName(chosen) + (city !== "" ? "  ·  " + city : "");
     }
@@ -114,7 +119,7 @@ Item {
         return i18n("No Surfshark locations yet. Add a config in Providers.");
     }
     function toggleConnection() {
-        if (store.vpnState === "disconnected") store.connect();
+        if (store.vpnState === "disconnected") store.quickConnect();
         else store.disconnect();
     }
     function readinessColor(state) {
@@ -330,7 +335,7 @@ Item {
                     }
                 }
                 PC3.Switch {
-                    Accessible.name: view.connected ? i18n("Disconnect") : i18n("Connect")
+                    Accessible.name: view.connected ? i18n("Disconnect") : view.connectText
                     checked: view.store.vpnState !== "disconnected"
                     enabled: !view.busy && (view.store.vpnState !== "disconnected" || view.canConnect)
                     onToggled: {
@@ -493,11 +498,12 @@ Item {
                                     id: hero
                                     Layout.alignment: Qt.AlignHCenter
                                     accent: view.stateColor
-                                    text: view.store.vpnState === "disconnected" ? i18n("Connect") : i18n("Disconnect")
+                                    text: view.store.vpnState === "disconnected" ? view.connectText : i18n("Disconnect")
                                     busy: view.connecting
                                     enabled: !view.busy && (view.store.vpnState !== "disconnected" || view.canConnect)
                                     onClicked: view.toggleConnection()
-                                    // An icon over the word, sized for "Disconnect" to fit the face.
+                                    // An icon over the word, sized for "Disconnect" to fit the face; a
+                                    // "Connect to" place wraps to a second line, elided past it.
                                     contentItem: Item {
                                         ColumnLayout {
                                             anchors.centerIn: parent
@@ -512,6 +518,11 @@ Item {
                                             }
                                             PC3.Label {
                                                 Layout.alignment: Qt.AlignHCenter
+                                                Layout.maximumWidth: hero.diameter - view.gu
+                                                horizontalAlignment: Text.AlignHCenter
+                                                wrapMode: Text.Wrap
+                                                maximumLineCount: 2
+                                                elide: Text.ElideRight
                                                 text: hero.text
                                                 color: Kirigami.Theme.highlightedTextColor
                                                 font.pixelSize: Math.round(view.gu * 0.78)
@@ -849,6 +860,31 @@ Item {
                                     const want = checked;
                                     checked = Qt.binding(() => view.st.autoconnect_untrusted === "on");
                                     view.store.setAutoconnect(want);
+                                }
+                            }
+                        }
+                    }
+                    Card {
+                        accent: Kirigami.Theme.highlightColor
+                        wash: view.st.reconnect_last === "on" ? 0.14 : 0
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.largeSpacing
+                            Badge { iconName: "view-history" }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                CardTitle { text: i18n("Reconnect to my last country") }
+                                Note { text: i18n("Connect goes back to the country or location you used last. NordVPN's own auto-connect follows it when you have turned that on.") }
+                            }
+                            PC3.Switch {
+                                Accessible.name: i18n("Reconnect to my last country")
+                                checked: view.st.reconnect_last === "on"
+                                enabled: !view.busy
+                                onToggled: {
+                                    const want = checked;
+                                    checked = Qt.binding(() => view.st.reconnect_last === "on");
+                                    view.store.setReconnectLast(want);
                                 }
                             }
                         }
