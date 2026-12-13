@@ -1,0 +1,8 @@
+# Changelog
+
+## 1.0.0
+
+- Extracted from the Novrin OS repository (`efunnuga-bamidele/novrin`) with its git history.
+  No behaviour change: the command, kill switch helper, open Wi-Fi dispatcher, polkit files, boot
+  unit, tray widget and desktop entry are the files the OS shipped.
+- The boot unit test now fails when the unit lacks a required line (it passed before).

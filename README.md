@@ -1,0 +1,57 @@
+# Novrin VPN
+
+One app for NordVPN and Surfshark on Novrin. It lives in the system tray as a Plasma widget and
+opens as a window from the Start menu.
+
+- **NordVPN**: connect to the fastest server or a chosen country, through NordVPN's own app
+  (installed by Novrin; not a dependency of this package).
+- **Surfshark**: Surfshark has no command line on Linux, so import one WireGuard `.conf` file from
+  your Surfshark account (Manual setup, WireGuard). Its key reaches every Surfshark location, which
+  come from Surfshark's public server list. The private key is never printed.
+- **One VPN at a time**: connecting one disconnects the other first.
+- **Kill switch**: blocks the internet if the VPN drops. For NordVPN it uses NordVPN's own; for
+  Surfshark an nftables table loaded by a small root helper behind polkit, put back at boot before
+  the network starts.
+- **Open Wi-Fi**: optionally connects the last VPN you used when an open Wi-Fi network comes up,
+  waiting until a hotel or café sign-in page is done (when the kill switch is off).
+
+## Installing
+
+Included in Novrin; updates arrive with system updates.
+
+## Layout
+
+| Path | Installed as |
+| --- | --- |
+| `linux/bin/novrin-vpn` | `/usr/bin/novrin-vpn`, the command the widget runs |
+| `linux/libexec/novrin-vpn-killswitch` | `/usr/libexec/novrin-vpn-killswitch`, the root helper (via pkexec) |
+| `linux/networkmanager/61-novrin-vpn-untrusted` | `/usr/lib/NetworkManager/dispatcher.d/`, open Wi-Fi auto-connect |
+| `linux/polkit/` | `/usr/share/polkit-1/actions/` and `rules.d/` |
+| `linux/systemd/novrin-vpn-killswitch.service` | `/usr/lib/systemd/system/`, restores the kill switch at boot |
+| `linux/plasmoid/org.novrin.vpn/` | `/usr/share/plasma/plasmoids/org.novrin.vpn/`, the tray widget |
+| `linux/applications/org.novrin.vpn.desktop` | `/usr/share/applications/`, the Start menu entry |
+
+Run `novrin-vpn` with no arguments for its commands.
+
+## Tests
+
+```
+bash tests/test-novrin-vpn.sh
+bash tests/test-vpn-plasmoid.sh
+shellcheck linux/bin/* linux/libexec/* linux/networkmanager/* tests/*.sh
+```
+
+The tests use stand-ins for `nordvpn`, `nmcli`, `pkexec`, `nft` and the rest in a temporary
+folder, so they change nothing on the machine. Each prints `ok` or `FAIL` per case and ends with
+`N passed, M failed`. They need `bash`, `python3` and `node`; `qmllint` is used when present.
+
+How the Novrin OS image installs and places the app is checked in the OS repository
+([docs/os-side-checks.md](docs/os-side-checks.md)).
+
+## Design
+
+[docs/design.md](docs/design.md)
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
