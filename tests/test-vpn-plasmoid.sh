@@ -298,8 +298,9 @@ for m in missing: print("    missing", m)
 sys.exit(0 if not missing else 1)
 PY
 result "wording and controls: kill switch, auto-connect, provider actions, Surfshark how-to, *.conf, Fastest" $?
-! grep -nE '#[0-9a-fA-F]{3,8}\b|Qt\.(rgba?|hsla?|hsva?)\(|color:\s*"' "${UI}"/*.qml "${UI}"/kit/*.qml
-result "colours: no hard-coded colour literals (the view and its kit)" $?
+# The Novrin look's fixed palette lives in one place, the kit's design tokens (kit/Tokens.qml).
+! grep -nE '#[0-9a-fA-F]{3,8}\b|Qt\.(rgba?|hsla?|hsva?)\(|color:\s*"' "${UI}"/*.qml $(ls "${UI}"/kit/*.qml | grep -v '/Tokens\.qml$')
+result "colours: no hard-coded colour literals (the view and its kit) outside the kit's Tokens.qml" $?
 
 # The app kit (a copy of Shield's, compared with it in the OS repository) is imported by FullView.
 grep -qx 'import "kit" as Kit' "${UI}/FullView.qml"

@@ -8,6 +8,8 @@
 #   writes OUTDIR/PREFIXoff.png, …connecting, …connected (the app window's Connect page), …blocked,
 #   …locations, …providers, …settings (its other pages) and …popup-off, …popup-connected (the tray
 #   popup). PREFIX defaults to "vpn-desktop-".
+#   tools/render/render-vpn.sh OUTDIR PREFIX kit renders only the design kit's sheet
+#   (tools/render/KitGallery.qml) to OUTDIR/PREFIXkit.png.
 #
 # Where it runs: a distrobox container with Qt 6 development files (qt6-base-dev, qt6-declarative-dev,
 # g++, pkg-config) builds the grabber; it runs on the host's Qt, Kirigami and Plasma libraries under
@@ -88,9 +90,13 @@ grab() {  # grab NAME ARGS…
         QT_PLUGIN_PATH="${HOSTLIB}/qt6/plugins" QML_IMPORT_PATH="${HERE}/stubs:${HOSTLIB}/qt6/qml" \
         RENDER_ICON_THEME="${RENDER_ICON_THEME:-NovrinEmber}" \
         "${HOSTLIB}/ld-linux-x86-64.so.2" --library-path "${LIBPATH}" "${BIN}" \
-        --qml "${MAIN}" --out "${OUT}/${PREFIX}$1.png" "${@:2}"
+        --qml "${QML:-${MAIN}}" --out "${OUT}/${PREFIX}$1.png" "${@:2}"
 }
 
+if [[ "${3-}" == kit ]]; then  # the design kit's sheet
+    QML="${HERE}/KitGallery.qml" grab kit --size 1056x1520
+    exit
+fi
 if [[ $# -ge 3 ]]; then  # one render by hand
     grab "$3" --state "$3" "${@:4}"
     exit
