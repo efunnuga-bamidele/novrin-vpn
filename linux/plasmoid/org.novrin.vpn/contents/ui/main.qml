@@ -40,6 +40,7 @@ PlasmoidItem {
     readonly property bool blocked: vpnState === "disconnected" && vpnStatus.killswitch === "on"
     readonly property string shownProvider: provider !== "" ? provider
         : vpnStatus.provider === "nordvpn" || vpnStatus.provider === "surfshark" ? vpnStatus.provider
+        : vpnStatus.last_provider === "nordvpn" || vpnStatus.last_provider === "surfshark" ? vpnStatus.last_provider
         : providers.surfshark === "Ready" && providers.nordvpn !== "Ready" ? "surfshark" : "nordvpn"
     // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with. Quick Connect
     // goes to the last provider (status last_provider), which need not be the one shown.
@@ -306,9 +307,9 @@ PlasmoidItem {
 
     fullRepresentation: FullView {
         store: root
-        // In its own window: an app with a sidebar. In the tray: a compact popup.
-        Layout.preferredWidth: root.windowed ? Kirigami.Units.gridUnit * 54 : Kirigami.Units.gridUnit * 22
-        Layout.preferredHeight: root.windowed ? Kirigami.Units.gridUnit * 36 : Math.max(Kirigami.Units.gridUnit * 14, implicitHeight)
+        // In its own window: an app with a rail (64) beside its 1056x680 content. In the tray: a compact popup.
+        Layout.preferredWidth: root.windowed ? 1120 : Kirigami.Units.gridUnit * 22
+        Layout.preferredHeight: root.windowed ? 680 : Math.max(Kirigami.Units.gridUnit * 14, implicitHeight)
         Layout.minimumWidth: root.windowed ? Kirigami.Units.gridUnit * 52 : Kirigami.Units.gridUnit * 18
         Layout.minimumHeight: root.windowed ? Kirigami.Units.gridUnit * 34 : Kirigami.Units.gridUnit * 12
     }

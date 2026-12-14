@@ -145,20 +145,21 @@ process.exit(bad.length ? 1 : 0);
 JS
 result "Quick Connect: the button's enabled state follows the last provider's readiness, else the shown one's" $?
 
-# The hero says "Connect to <place>" only when it fits the label's width in two lines at its font
+# The round button says "Connect to <place>" only when it fits its label (RoundAction's roundLabelWidth
+# at typeRoundLabel, bold) in two lines
 # (a hidden twin Label measures it: no character counts); else the plain "Connect".
 node - "${UI}" <<'JS'
 const fs = require("fs");
 const full = fs.readFileSync(process.argv[2] + "/FullView.qml", "utf8");
 const bad = [];
-const probe = full.match(/PC3\.Label \{\s*id: fitProbe([\s\S]*?)\n\s*\}/);
+const probe = full.match(/Text \{\s*id: fitProbe([\s\S]*?)\n\s*\}/);
 if (!probe) bad.push("no fitProbe label");
 else {
     if (!/visible: false/.test(probe[1])) bad.push("fitProbe is visible");
-    if (!/width: hero\.diameter - view\.gu/.test(probe[1])) bad.push("fitProbe is not the label's width");
-    if (!/wrapMode: Text\.Wrap/.test(probe[1]) || /maximumLineCount/.test(probe[1])) bad.push("fitProbe does not wrap freely");
+    if (!/width: view\.tokens\.roundLabelWidth/.test(probe[1])) bad.push("fitProbe is not the label's width");
+    if (!/wrapMode: Text\.WordWrap/.test(probe[1]) || /maximumLineCount/.test(probe[1])) bad.push("fitProbe does not wrap freely");
     if (!/text: view\.connectText/.test(probe[1])) bad.push("fitProbe does not measure connectText");
-    if (!/font\.pixelSize: Math\.round\(view\.gu \* 0\.78\)/.test(probe[1]) || !/font\.weight: Font\.Bold/.test(probe[1])) bad.push("fitProbe is not at the label's font");
+    if (!/font\.pixelSize: view\.tokens\.typeRoundLabel\n/.test(probe[1]) || !/font\.weight: view\.tokens\.weightBold/.test(probe[1])) bad.push("fitProbe is not at the label's font");
 }
 if (!/readonly property bool labelFits: fitProbe\.lineCount <= 2 && fitProbe\.contentWidth <= fitProbe\.width/.test(full)) bad.push("no labelFits from lineCount and contentWidth");
 if (!full.includes('readonly property string heroConnectText: hero.labelFits ? connectText : i18n("Connect")')) bad.push("no heroConnectText fallback to Connect");
@@ -169,17 +170,19 @@ process.exit(bad.length ? 1 : 0);
 JS
 result "hero button: \"Connect to <place>\" only when the fit check passes (hidden twin label), else \"Connect\"" $?
 
-# Settings: the switch "Reconnect to my last country", built as the open Wi-Fi one, runs
-# novrin-vpn reconnect-last on|off.
+# The Reconnect tile's switch "Reconnect to my last country" runs novrin-vpn reconnect-last on|off;
+# Auto-connect on open Wi-Fi is a switch on the Settings sheet.
 python3 - "${UI}" <<'PY'
 import pathlib, re, sys
 main = (pathlib.Path(sys.argv[1]) / "main.qml").read_text(encoding="utf-8")
 full = (pathlib.Path(sys.argv[1]) / "FullView.qml").read_text(encoding="utf-8")
 bad = []
-if 'CardTitle { text: i18n("Reconnect to my last country") }' not in full: bad.append("no card titled Reconnect to my last country")
-sw = re.search(r'PC3\.Switch \{\s*Accessible\.name: i18n\("Reconnect to my last country"\)(.*?)\n                            \}', full, re.S)
+tile = full.find('title: i18n("Reconnect to my last country")')
+if tile < 0: bad.append("no tile titled Reconnect to my last country")
+sw = re.search(r'Kit\.NovrinSwitch \{(?:(?!Kit\.NovrinSwitch).)*?Accessible\.name: i18n\("Reconnect to my last country"\)(.*?)\n                    \}', full, re.S)
 if not sw: bad.append("no switch named Reconnect to my last country")
 else:
+    if not (0 <= tile < sw.start() and full.find("Kit.GlassTile {", tile, sw.start()) < 0): bad.append("the switch is not on the Reconnect tile")
     for want in ('checked: view.st.reconnect_last === "on"', "enabled: !view.busy", "const want = checked;",
                  'checked = Qt.binding(() => view.st.reconnect_last === "on");', "view.store.setReconnectLast(want);"):
         if want not in sw.group(1): bad.append("switch: missing " + want)
@@ -189,13 +192,41 @@ else:
     for want in ('if (!act("reconnect-last")) return;', "finished(", 'if (on) vpn(["reconnect-last", "on"], done);',
                  'else vpn(["reconnect-last", "off"], done);'):
         if want not in f.group(1): bad.append("setReconnectLast: missing " + want)
-# It sits with the other settings switches, after open Wi-Fi.
-i, j = full.find('i18n("Auto-connect on open Wi-Fi") }'), full.find('i18n("Reconnect to my last country") }')
-if not (0 <= i < j) or full.find("// --- Settings") > i: bad.append("not on the Settings page after open Wi-Fi")
+i, j = full.find("// --- Settings"), full.find('title: i18n("Auto-connect on open Wi-Fi")')
+if not (0 <= i < j) or 'Accessible.name: i18n("Auto-connect on open Wi-Fi")' not in full[j:] or "view.store.setAutoconnect(want);" not in full[j:]:
+    bad.append("Auto-connect on open Wi-Fi is not a switch on the Settings sheet")
 for b in bad: print("   ", b)
 sys.exit(0 if not bad else 1)
 PY
-result "settings: Reconnect to my last country switch runs reconnect-last on|off" $?
+result "settings: the Reconnect tile's switch runs reconnect-last on|off; Auto-connect on the Settings sheet" $?
+
+# The provider shown (Locations, Providers' "In use") follows last_provider when nothing is chosen
+# here and nothing is connected, before the readiness guess: both Ready, last Surfshark -> Surfshark.
+node - "${UI}" <<'JS'
+const fs = require("fs");
+const main = fs.readFileSync(process.argv[2] + "/main.qml", "utf8");
+const full = fs.readFileSync(process.argv[2] + "/FullView.qml", "utf8");
+const bad = [];
+const m = main.match(/readonly property string shownProvider: ([\s\S]*?)\n    \/\//);
+if (!m) bad.push("no shownProvider");
+else {
+    const shown = new Function("provider", "vpnStatus", "providers", "return " + m[1]);
+    const both = { nordvpn: "Ready", surfshark: "Ready" };
+    [["", { provider: "none", last_provider: "surfshark" }, both, "surfshark"],
+     ["", { provider: "none", last_provider: "nordvpn" }, both, "nordvpn"],
+     ["", { provider: "nordvpn", last_provider: "surfshark" }, both, "nordvpn"],      // connected: the active one
+     ["nordvpn", { provider: "none", last_provider: "surfshark" }, both, "nordvpn"],  // chosen here
+     ["", { provider: "none", last_provider: "" }, { nordvpn: "Sign in needed", surfshark: "Ready" }, "surfshark"],
+     ["", {}, both, "nordvpn"]]
+        .forEach(([p, st, pr, want]) => { const got = shown(p, st, pr); if (got !== want) bad.push(`shownProvider("${p}", ${JSON.stringify(st)}) is ${got}, want ${want}`); });
+}
+if (!full.includes('text: view.chosen === "nordvpn" ? i18n("In use") : i18n("Use NordVPN")')
+    || !full.includes('text: view.chosen === "surfshark" ? i18n("In use") : i18n("Use Surfshark")')
+    || !full.includes("readonly property string chosen: store.shownProvider")) bad.push("In use does not follow the shown provider");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "providers: \"In use\" follows last_provider (both Ready, last Surfshark: Surfshark)" $?
 
 # Tray icon colours, evaluated: positive connected, neutral connecting, negative when the kill
 # switch is on and the VPN down, the plain text colour when simply disconnected.
@@ -286,13 +317,13 @@ result "status: every value main.qml stores is a declared property" $?
 python3 - "${UI}/FullView.qml" <<'PY'
 import sys
 src = open(sys.argv[1], encoding="utf-8").read()
-need = ['i18n("Kill switch")', 'i18n("Blocks the internet if the VPN drops")', 'i18n("Auto-connect on open Wi-Fi")',
+need = ['i18n("Kill switch")', 'i18n("Blocks the internet if the tunnel drops")', 'i18n("Auto-connect on open Wi-Fi")',
         'i18n("Open NordVPN")', 'view.readiness === "Sign in needed"', 'i18n("Add Surfshark config…")',
         'view.readiness === "Add a config"', 'i18n("Open Surfshark app")', 'i18n("Fastest")',
         'i18n("Get a config from your Surfshark account → Manual setup → WireGuard")',
         'https://my.surfshark.com/vpn/manual-setup/main', 'Qt.openUrlExternally(link)',
         'nameFilters: [i18n("WireGuard configs (*.conf)")]', 'i18n("Search countries")',
-        'i18n("Disconnect")', 'i18n("Connect")', 'i18np("Connected for %1 min"', 'text: "NordVPN"', 'text: "Surfshark"']
+        'i18n("Disconnect")', 'i18n("Connect")', 'i18n("%1 · connected for %2"', 'text: "NordVPN"', 'text: "Surfshark"']
 missing = [n for n in need if n not in src]
 for m in missing: print("    missing", m)
 sys.exit(0 if not missing else 1)

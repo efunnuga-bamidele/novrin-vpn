@@ -72,6 +72,7 @@ QtObject {
     readonly property color heroConnectedShadow: rgba(20, 184, 166, 0.55)
     readonly property color heroRing: rgba(255, 255, 255, 0.07)
     readonly property color heroStepFill: rgba(255, 255, 255, 0.12)
+    readonly property color scrim: rgba(4, 7, 22, 0.62)                            // under a sheet
 
     // --- Colour: status ----------------------------------------------------------------------
     readonly property color statusOk: "#2dd4bf"
