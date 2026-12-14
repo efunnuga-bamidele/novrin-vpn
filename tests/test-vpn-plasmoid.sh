@@ -210,15 +210,19 @@ const bad = [];
 const m = main.match(/readonly property string shownProvider: ([\s\S]*?)\n    \/\//);
 if (!m) bad.push("no shownProvider");
 else {
-    const shown = new Function("provider", "vpnStatus", "providers", "return " + m[1]);
+    const shown = new Function("provider", "vpnStatus", "providers", "profiles", "return " + m[1]);
     const both = { nordvpn: "Ready", surfshark: "Ready" };
     [["", { provider: "none", last_provider: "surfshark" }, both, "surfshark"],
      ["", { provider: "none", last_provider: "nordvpn" }, both, "nordvpn"],
      ["", { provider: "nordvpn", last_provider: "surfshark" }, both, "nordvpn"],      // connected: the active one
      ["nordvpn", { provider: "none", last_provider: "surfshark" }, both, "nordvpn"],  // chosen here
      ["", { provider: "none", last_provider: "" }, { nordvpn: "Sign in needed", surfshark: "Ready" }, "surfshark"],
-     ["", {}, both, "nordvpn"]]
-        .forEach(([p, st, pr, want]) => { const got = shown(p, st, pr); if (got !== want) bad.push(`shownProvider("${p}", ${JSON.stringify(st)}) is ${got}, want ${want}`); });
+     ["", {}, both, "nordvpn"],
+     // The last one only when it is ready: NordVPN not signed in, Surfshark with configs -> Surfshark;
+     // Surfshark last without a config -> the readiness guess.
+     ["", { provider: "none", last_provider: "nordvpn" }, { nordvpn: "Sign in needed", surfshark: "Ready" }, "surfshark"],
+     ["", { provider: "none", last_provider: "surfshark" }, both, "nordvpn", []]]
+        .forEach(([p, st, pr, want, prof = ["uk-lon"]]) => { const got = shown(p, st, pr, prof); if (got !== want) bad.push(`shownProvider("${p}", ${JSON.stringify(st)}) is ${got}, want ${want}`); });
 }
 if (!full.includes('text: view.chosen === "nordvpn" ? i18n("In use") : i18n("Use NordVPN")')
     || !full.includes('text: view.chosen === "surfshark" ? i18n("In use") : i18n("Use Surfshark")')

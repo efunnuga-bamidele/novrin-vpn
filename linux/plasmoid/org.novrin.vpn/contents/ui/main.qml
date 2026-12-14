@@ -38,9 +38,12 @@ PlasmoidItem {
     readonly property string vpnState: acting === "connect" && vpnStatus.state !== "connected" ? "connecting"
         : (vpnStatus.state || "disconnected")
     readonly property bool blocked: vpnState === "disconnected" && vpnStatus.killswitch === "on"
+    // The side shown: the one chosen here, else the one connected, else the last one used when it is
+    // ready (NordVPN signed in, a Surfshark config), else a guess from readiness.
     readonly property string shownProvider: provider !== "" ? provider
         : vpnStatus.provider === "nordvpn" || vpnStatus.provider === "surfshark" ? vpnStatus.provider
-        : vpnStatus.last_provider === "nordvpn" || vpnStatus.last_provider === "surfshark" ? vpnStatus.last_provider
+        : vpnStatus.last_provider === "nordvpn" && providers.nordvpn === "Ready" ? "nordvpn"
+        : vpnStatus.last_provider === "surfshark" && profiles.length > 0 ? "surfshark"
         : providers.surfshark === "Ready" && providers.nordvpn !== "Ready" ? "surfshark" : "nordvpn"
     // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with. Quick Connect
     // goes to the last provider (status last_provider), which need not be the one shown.
