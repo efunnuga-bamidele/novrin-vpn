@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0
+
+- **Novrin VPN for Android** (`org.novrin.vpn`, Android 10 and later). Surfshark as a real VPN on
+  the phone: import one WireGuard `.conf` file from your Surfshark account. Its private key is
+  encrypted on the phone and left out of backups. Every location from Surfshark's public server
+  list is there to pick, with search; Connect and Disconnect; "Reconnect to my last country"; a
+  Quick Settings tile; and it connects when Android starts it as the always-on VPN. IPv6 is routed
+  into the tunnel too, so it cannot bypass it.
+- **Kill switch**: Android's own Always-on VPN with "Block connections without VPN" is the kill
+  switch. The app opens that settings page; an app cannot switch it on by itself.
+- **NordVPN** on Android: only an "Open NordVPN" button, because NordVPN has no public interface
+  for other apps to connect with.
+- The signed APK, `novrin-vpn-1.2.0.apk`, is attached to the release next to the RPM.
+- Linux: no change; the version follows the Android app.
+
 ## 1.1.0
 
 - **Reconnect to my last country.** The widget's main Connect button (and the popup's switch and
