@@ -427,6 +427,33 @@ result "R21: main.qml leaves the window title at the plasmoid's name, which the 
 ! grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${PLASMOID}/contents/ui/main.qml"
 result "R22: onExpandedChanged reads root.expanded, not a bare expanded" $?
 
+# Packaging: the spec's %files lists every file of the widget's tree (rpmbuild stops on an
+# installed but unpackaged file, or on a listed one missing), each of its directories, and the
+# same widget files as packaging/files-expected.txt.
+python3 - "${PLASMOID}" "${HERE}/../packaging/novrin-vpn.spec" "${HERE}/../packaging/files-expected.txt" <<'PY'
+import os, pathlib, subprocess, sys
+root, spec, expected = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+PRE = "/usr/share/plasma/plasmoids/org.novrin.vpn"
+lines = open(spec, encoding="utf-8").read().split("\n%files", 1)[1].split("\n%changelog", 1)[0].splitlines()
+listed = {l.split("%{plasmoiddir}", 1)[1] for l in lines if l.startswith("%{plasmoiddir}")}
+dirs = {l.split("%{plasmoiddir}", 1)[1] for l in lines if l.startswith("%dir %{plasmoiddir}")}
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--", "."], capture_output=True, text=True, env=env).stdout.split()
+tree = {"/" + f for f in tracked}
+want_dirs = {""}
+for f in tree:
+    for p in pathlib.PurePosixPath(f).parents:
+        if str(p) != "/": want_dirs.add(str(p))
+exp = {l.split()[1][len(PRE):] for l in open(expected, encoding="utf-8") if l.split()[1].startswith(PRE + "/")}
+bad = [f"not in %files: {f}" for f in sorted(tree - listed)] + [f"in %files, not in the tree: {f}" for f in sorted(listed - tree)]
+bad += [f"no %dir for {d or '/'}" for d in sorted(want_dirs - dirs)] + [f"%dir not in the tree: {d}" for d in sorted(dirs - want_dirs)]
+bad += [f"files-expected.txt and %files differ: {f}" for f in sorted(exp ^ listed)]
+if not tree: bad.append("no tracked files found")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "packaging: the spec's %files matches the widget's tree and files-expected.txt (files and directories)" $?
+
 # Wording: no promise the app cannot keep, anywhere in its QML (comments included): whole words,
 # any case.
 python3 - "${UI}" <<'PY'
