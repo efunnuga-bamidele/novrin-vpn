@@ -1,8 +1,11 @@
 package org.novrin.vpn.vpn
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
+import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
@@ -46,6 +49,7 @@ class NovrinVpnService : GoBackend.VpnService() {
         super.onStartCommand(intent, flags, startId)
         when (val cmd = ServiceControl.command(intent?.action, intent?.getStringExtra(EXTRA_LOCATION))) {
             ServiceCommand.Disconnect -> worker.execute { down(); stop() }
+            ServiceCommand.Stay -> Unit
             else -> {
                 // Started with startForegroundService (tile, app): be in the foreground at once.
                 foreground(getString(R.string.status_connecting_short))
@@ -65,35 +69,62 @@ class NovrinVpnService : GoBackend.VpnService() {
         val store = Stores.lastLocation(this)
         val vault = Stores.vault(this)
         val location: Location? = when (cmd) {
-            is ServiceCommand.Connect -> locations.firstOrNull { it.name == cmd.location } ?: return fail(Failure.NOT_LISTED, system = false)
+            is ServiceCommand.Connect -> locations.firstOrNull { it.name == cmd.location } ?: return fail(Failure.NOT_LISTED, cmd)
             else -> {
                 val (loc, failure) = ServiceControl.target(LastLocation.quickConnect(store.load(), vault.hasKey(), locations))
-                if (failure != null) return fail(failure, system = true)
+                if (failure != null) return fail(failure, cmd)
                 loc
             }
         }
-        val key = vault.load() ?: return fail(Failure.NO_KEY, system = cmd !is ServiceCommand.Connect)
+        val key = vault.load() ?: return fail(Failure.NO_KEY, cmd)
         location!!
         VpnState.set(this, VpnStatus.Connecting(location.name))
         foreground(getString(R.string.status_connecting, location.name))
-        val address = Endpoint.resolve(this, location.host) ?: return fail(Failure.NO_NETWORK, system = false)
+        val address = Endpoint.resolve(this, location.host, ServiceControl.networkWaitSeconds(cmd)) ?: return fail(Failure.NO_NETWORK, cmd)
         try {
-            val config = Config.parse(TunnelConfig.build(key, location, address).byteInputStream())
-            if (backend.getState(tunnel) == Tunnel.State.UP) backend.setState(tunnel, Tunnel.State.DOWN, null)
-            backend.setState(tunnel, Tunnel.State.UP, config)
+            bringUp(Config.parse(TunnelConfig.build(key, location, address).byteInputStream()))
         } catch (_: Exception) {
-            return fail(Failure.TUNNEL, system = false)
+            return fail(Failure.TUNNEL, cmd)
         }
         store.save(store.load().remember(location))
         VpnState.set(this, VpnStatus.Connected(location.name))
         foreground(getString(R.string.status_connected, location.name))
     }
 
-    /** Stays down. A start the user did not ask for in the app (always-on, tile) also posts the "open the app" notice. */
-    private fun fail(failure: Failure, system: Boolean) {
+    /**
+     * A switch (the tunnel is up) goes DOWN then UP. GoBackend's DOWN calls stopSelf() on this
+     * service, and Android drops its own binding once the old interface is gone: with neither
+     * left before the new establish() binds, Android destroys the service, and
+     * GoBackend.VpnService.onDestroy turns the new tunnel off. Our own binding, taken before DOWN
+     * and let go after UP, keeps the service alive across that gap whatever the timing; the
+     * Stay start after DOWN makes it a started service again, as after a first connect.
+     */
+    private fun bringUp(config: Config) {
+        if (backend.getState(tunnel) != Tunnel.State.UP) {
+            backend.setState(tunnel, Tunnel.State.UP, config)
+            return
+        }
+        bindService(Intent(this, NovrinVpnService::class.java), hold, BIND_AUTO_CREATE)
+        try {
+            backend.setState(tunnel, Tunnel.State.DOWN, null)
+            startService(Intent(this, NovrinVpnService::class.java).setAction(ServiceControl.ACTION_STAY))
+            backend.setState(tunnel, Tunnel.State.UP, config)
+        } finally {
+            unbindService(hold)
+        }
+    }
+
+    /** A binding that only keeps the service up (VpnService binds nothing but Android's own action). */
+    private val hold = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+        override fun onServiceDisconnected(name: ComponentName?) = Unit
+    }
+
+    /** Stays down. A start the user did not make in the app (always-on, tile) also posts the "open the app" notice. */
+    private fun fail(failure: Failure, cmd: ServiceCommand) {
         down()
         VpnState.set(this, VpnStatus.Failed(failure))
-        if (system) Notices.cannotConnect(this, failure)
+        ServiceControl.openAppNotice(cmd, failure)?.let { Notices.cannotConnect(this, it) }
         stop()
     }
 

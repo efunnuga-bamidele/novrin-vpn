@@ -14,8 +14,29 @@ class ControlTest {
         assertEquals(ServiceCommand.Quick, ServiceControl.command(ServiceControl.ACTION_CONNECT, null))
         assertEquals(ServiceCommand.Quick, ServiceControl.command(ServiceControl.ACTION_QUICK, null))
         assertEquals(ServiceCommand.Disconnect, ServiceControl.command(ServiceControl.ACTION_DISCONNECT, "x"))
-        assertEquals(ServiceCommand.Quick, ServiceControl.command(null, null))
-        assertEquals(ServiceCommand.Quick, ServiceControl.command("android.net.VpnService", null))
+        assertEquals(ServiceCommand.AlwaysOn, ServiceControl.command(null, null))
+        assertEquals(ServiceCommand.AlwaysOn, ServiceControl.command("android.net.VpnService", null))
+    }
+
+    @Test
+    fun `the service's own start during a switch does nothing, never an always-on connect`() {
+        assertEquals(ServiceCommand.Stay, ServiceControl.command(ServiceControl.ACTION_STAY, null))
+    }
+
+    @Test
+    fun `every failure of a start not made in the app posts the open-the-app notice, the app's own never`() {
+        for (f in Failure.entries) {
+            assertEquals(f, ServiceControl.openAppNotice(ServiceCommand.AlwaysOn, f), "always-on, $f")
+            assertEquals(f, ServiceControl.openAppNotice(ServiceCommand.Quick, f), "tile, $f")
+            assertEquals(null, ServiceControl.openAppNotice(ServiceCommand.Connect("Germany – Berlin"), f), "app, $f")
+        }
+    }
+
+    @Test
+    fun `the always-on start waits up to a minute for a network, the others a few seconds`() {
+        assertEquals(60L, ServiceControl.networkWaitSeconds(ServiceCommand.AlwaysOn))
+        assertEquals(5L, ServiceControl.networkWaitSeconds(ServiceCommand.Quick))
+        assertEquals(5L, ServiceControl.networkWaitSeconds(ServiceCommand.Connect("Germany – Berlin")))
     }
 
     @Test
