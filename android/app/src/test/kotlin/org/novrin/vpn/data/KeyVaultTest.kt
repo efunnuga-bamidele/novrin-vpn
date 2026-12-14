@@ -1,7 +1,12 @@
 package org.novrin.vpn.data
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.security.KeyStoreException
+import java.security.NoSuchAlgorithmException
+import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -32,13 +37,72 @@ class KeyVaultTest {
         val keys = SoftKeys()
         val vault = KeyVault(File(dir, "k.bin"), keys)
         assertFalse(vault.hasKey())
-        vault.save(material)
+        assertTrue(vault.save(material))
         assertTrue(vault.hasKey())
         assertEquals(material, vault.load())
         val bytes = Files.readAllBytes(File(dir, "k.bin").toPath())
         assertFalse(String(bytes, Charsets.ISO_8859_1).contains(secret))
         assertFalse(String(bytes, Charsets.ISO_8859_1).contains("10.14.0.2"))
         assertEquals(listOf("k.bin"), dir.list()!!.toList())
+    }
+
+    /** A Keystore that fails the way the Android one can: [get] for load, [getOrCreate] for save. */
+    private class FailingKeys(private val failure: Exception) : KeySource {
+        override fun get(): SecretKey? = throw failure
+        override fun getOrCreate(): SecretKey = throw failure
+        override fun delete() = Unit
+    }
+
+    /** A key the cipher's init fails on with an unchecked ProviderException, as Android Keystore keys can. */
+    private class ProviderFailingKey : SecretKey {
+        override fun getAlgorithm() = "AES"
+        override fun getFormat() = "RAW"
+        override fun getEncoded(): ByteArray = throw ProviderException("keystore")
+    }
+
+    /** A file sealed with a working key, so only the failing Keystore stands between it and the key. */
+    private fun sealed(): File = File(dir, "k.bin").also { assertTrue(KeyVault(it, SoftKeys()).save(material)) }
+
+    @Test
+    fun `load reads no key when the Keystore throws KeyStoreException`() {
+        assertNull(KeyVault(sealed(), FailingKeys(KeyStoreException("x"))).load())
+    }
+
+    @Test
+    fun `load reads no key when the Keystore throws IOException`() {
+        assertNull(KeyVault(sealed(), FailingKeys(IOException("x"))).load())
+    }
+
+    @Test
+    fun `load reads no key when the Keystore throws UnrecoverableKeyException`() {
+        assertNull(KeyVault(sealed(), FailingKeys(UnrecoverableKeyException("x"))).load())
+    }
+
+    @Test
+    fun `load reads no key when the cipher's init throws ProviderException`() {
+        val keys = object : KeySource {
+            override fun get(): SecretKey = ProviderFailingKey()
+            override fun getOrCreate(): SecretKey = ProviderFailingKey()
+            override fun delete() = Unit
+        }
+        val vault = KeyVault(sealed(), keys)
+        assertNull(vault.load())
+        assertFalse(vault.hasKey())
+    }
+
+    @Test
+    fun `save reports failure when the Keystore cannot make its key`() {
+        for (e in listOf(ProviderException("x"), KeyStoreException("x"), NoSuchAlgorithmException("x"))) {
+            val vault = KeyVault(File(dir, "k.bin"), FailingKeys(e))
+            assertFalse(vault.save(material), e.toString())
+        }
+        assertFalse(File(dir, "k.bin").exists())
+    }
+
+    @Test
+    fun `save reports failure when the file cannot be written (a full disk)`() {
+        val blocked = File(dir, "not-a-dir").apply { writeText("") }
+        assertFalse(KeyVault(File(blocked, "k.bin"), SoftKeys()).save(material))
     }
 
     @Test

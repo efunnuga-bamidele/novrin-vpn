@@ -1,7 +1,6 @@
 package org.novrin.vpn.data
 
 import java.io.File
-import java.security.GeneralSecurityException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -30,26 +29,37 @@ class KeyVault(private val file: File, private val keys: KeySource) {
 
     fun hasKey(): Boolean = load() != null
 
-    fun save(key: SurfsharkKey) {
+    /**
+     * Seals and writes [key]; false when that fails (the Keystore cannot make or use its key, the
+     * disk is full), which the app reports as a failed import.
+     */
+    fun save(key: SurfsharkKey): Boolean = try {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, keys.getOrCreate()) // the provider picks a fresh IV
         val iv = cipher.iv
         check(iv.size == IV_BYTES)
         val sealed = cipher.doFinal(key.encode().toByteArray(Charsets.UTF_8))
         writeAtomically(file, byteArrayOf(VERSION) + iv + sealed)
+        true
+    } catch (_: Exception) {
+        // Keystore and JCE failures are not all GeneralSecurityException (ProviderException, IOException).
+        false
     }
 
-    fun load(): SurfsharkKey? {
+    /** Any failure, the Keystore's included, reads as no key: the service runs this on a worker thread. */
+    fun load(): SurfsharkKey? = try {
+        open()
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun open(): SurfsharkKey? {
         val secret = keys.get() ?: return null
         val bytes = try { file.readBytes() } catch (_: java.io.IOException) { return null }
         if (bytes.size < 1 + IV_BYTES + TAG_BITS / 8 || bytes[0] != VERSION) return null
-        return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(TAG_BITS, bytes, 1, IV_BYTES))
-            SurfsharkKey.decode(String(cipher.doFinal(bytes, 1 + IV_BYTES, bytes.size - 1 - IV_BYTES), Charsets.UTF_8))
-        } catch (_: GeneralSecurityException) {
-            null
-        }
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(TAG_BITS, bytes, 1, IV_BYTES))
+        return SurfsharkKey.decode(String(cipher.doFinal(bytes, 1 + IV_BYTES, bytes.size - 1 - IV_BYTES), Charsets.UTF_8))
     }
 
     /** "Remove Surfshark key": the file and the Keystore key both go. */

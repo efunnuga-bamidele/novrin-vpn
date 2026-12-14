@@ -16,6 +16,7 @@ import org.novrin.vpn.core.LastLocation
 import org.novrin.vpn.core.LastLocationState
 import org.novrin.vpn.core.Location
 import org.novrin.vpn.core.ServiceControl
+import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.core.SurfsharkConf
 import org.novrin.vpn.data.ServerListResult
 import org.novrin.vpn.data.ServerRepository
@@ -51,6 +52,12 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
             }
             load { it.load() }
         }
+        // The service records the last location when a connect succeeds: read it back then.
+        viewModelScope.launch {
+            VpnState.status.collect { s ->
+                if (s is VpnStatus.Connected) last = withContext(Dispatchers.IO) { Stores.lastLocation(ctx).load() }
+            }
+        }
     }
 
     fun refresh() = viewModelScope.launch { load { it.refresh() } }
@@ -77,7 +84,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
             when (val r = bytes?.let { SurfsharkConf.parse(String(it, Charsets.UTF_8)) }) {
                 null -> R.string.import_unreadable
                 is ConfResult.Rejected -> confProblemText(r.problem)
-                is ConfResult.Imported -> { Stores.vault(ctx).save(r.key); hasKey = true; R.string.key_imported }
+                is ConfResult.Imported -> if (Stores.vault(ctx).save(r.key)) { hasKey = true; R.string.key_imported } else R.string.import_failed
             }
         }
     }
@@ -96,7 +103,6 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(location: Location) {
-        last = last.remember(location)
         NovrinVpnService.start(ctx, ServiceControl.ACTION_CONNECT, location.name)
     }
 

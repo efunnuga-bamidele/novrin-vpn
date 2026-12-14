@@ -37,6 +37,7 @@
     <string name="cancel">Cancel</string>
     <string name="remove">Remove</string>
     <string name="import_unreadable">That file could not be read.</string>
+    <string name="import_failed">The key could not be stored on this phone. Try the import again.</string>
     <string name="conf_too_large">That file is too large to be a WireGuard file.</string>
     <string name="conf_not_wireguard">That is not a WireGuard file: it needs a PrivateKey and a peer Endpoint.</string>
     <string name="conf_endpoint_no_port">The file\'s Endpoint has no port number.</string>
