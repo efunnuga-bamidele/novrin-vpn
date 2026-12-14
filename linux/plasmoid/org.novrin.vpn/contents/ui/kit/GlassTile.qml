@@ -1,7 +1,8 @@
 // Novrin app kit: a tile of the Novrin look. Glass fill (or, with accent, the palette's gradient),
 // a 1px border, a title at the top left, an optional mini emblem at the top right and an optional
 // status line (a StatusDot and text) at the bottom. Anything declared inside it goes into its
-// padded area, to anchor where it is needed. Original Novrin work.
+// padded area, to anchor where it is needed. An interactive tile is a button: Tab reaches it, Enter
+// or Space presses it and the focus ring shows while it has the keyboard focus. Original Novrin work.
 import QtQuick
 
 Item {
@@ -25,6 +26,17 @@ Item {
 
     implicitWidth: 320
     implicitHeight: 110
+    activeFocusOnTab: tile.interactive
+    Accessible.role: tile.interactive ? Accessible.Button : Accessible.Grouping
+    Accessible.name: tile.title
+    Accessible.description: tile.status
+    Accessible.onPressAction: if (tile.interactive) tile.clicked()
+    Keys.onPressed: event => {
+        if (tile.interactive && (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            event.accepted = true;
+            tile.clicked();
+        }
+    }
 
     Fill {  // glass, 160deg
         anchors.fill: parent
@@ -52,6 +64,15 @@ Item {
         border.color: tile.accent ? Qt.alpha(tile.palette[0], 0.55)
             : tile.statusKind === "attn" ? tile.tokens.statusAttentionBorder
             : tile.hovered ? tile.tokens.glassBorderHover : tile.tokens.glassBorder
+    }
+    Rectangle {  // the focus ring, 2px just outside the tile
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: tile.radius + 3
+        color: tile.tokens.transparent
+        border.width: 2
+        border.color: tile.tokens.focusRing
+        visible: tile.interactive && tile.activeFocus
     }
     MouseArea {
         id: mouse

@@ -11,6 +11,7 @@ Item {
 
     property Tokens tokens: Tokens {}
     property string mode: "off"      // off, connecting, connected
+    property bool live: true         // false while the window is hidden or minimised: nothing loops
     property string overline         // the chip's word: OFF, CONNECTING, CONNECTED
     property string headline
     property string subline
@@ -72,7 +73,7 @@ Item {
             visible: running.running
             SequentialAnimation {
                 id: running
-                running: hero.mode === "connecting" && hero.visible && !hero.tokens.reducedMotion
+                running: hero.live && hero.mode === "connecting" && hero.visible && !hero.tokens.reducedMotion
                 loops: Animation.Infinite
                 PauseAnimation { duration: ripple.index * hero.tokens.rippleStagger }
                 ParallelAnimation {
@@ -194,7 +195,7 @@ Item {
         property real drift: 0
     }
     SequentialAnimation {
-        running: hero.visible && !hero.tokens.reducedMotion
+        running: hero.live && hero.visible && !hero.tokens.reducedMotion
         loops: Animation.Infinite
         ParallelAnimation {
             NumberAnimation { target: breath; property: "scale"; from: 1; to: 1.06; duration: hero.tokens.durationBreathe / 2; easing.type: Easing.InOutSine }
@@ -206,7 +207,7 @@ Item {
         }
     }
     SequentialAnimation {
-        running: hero.visible && !hero.tokens.reducedMotion
+        running: hero.live && hero.visible && !hero.tokens.reducedMotion
         loops: Animation.Infinite
         NumberAnimation { target: breath; property: "drift"; from: -4; to: 4; duration: hero.tokens.durationFloat / 2; easing.type: Easing.InOutSine }
         NumberAnimation { target: breath; property: "drift"; from: 4; to: -4; duration: hero.tokens.durationFloat / 2; easing.type: Easing.InOutSine }

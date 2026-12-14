@@ -33,6 +33,11 @@ Item {
     property int page: 0
     // The clock of "connected for mm:ss": a second hand while connected and shown; no command runs.
     property double clock: Date.now()
+    // Shown: visible, in a window that is shown and not minimised. The kit's endless animations and
+    // the clock run only then; the window reads everything again each time it is shown again (a
+    // NordVPN sign-in done in its own app shows up). The popup reads when it opens (main.qml).
+    readonly property bool live: view.visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
+    onLiveChanged: if (view.live && view.store.windowed) view.store.refreshAll()
 
     implicitHeight: compactColumn.implicitHeight + 2 * tokens.space4
 
@@ -46,10 +51,16 @@ Item {
             confirmForget.open();
         }
     }
+    // Escape closes an open sheet; not while a dialog is over it (Escape is the dialog's then).
+    Shortcut {
+        sequence: "Escape"
+        enabled: view.appMode && view.page !== 0 && !confirmForget.visible && !confirmRemove.visible
+        onActivated: view.page = 0
+    }
     Timer {
         interval: 1000
         repeat: true
-        running: view.connected && view.store.viewOpen
+        running: view.live && view.connected && view.store.viewOpen
         onTriggered: view.clock = Date.now()
     }
 
@@ -192,15 +203,85 @@ Item {
             maximumLineCount: 3
             elide: Text.ElideRight
         }
-        Kirigami.Icon {
-            Layout.preferredWidth: 16
-            Layout.preferredHeight: 16
-            source: "dialog-close"
-            isMask: true
-            color: view.tokens.textTertiary
+        T.AbstractButton {
+            id: messageClose
+            Layout.preferredWidth: 24
+            Layout.preferredHeight: 24
+            hoverEnabled: true
             Accessible.role: Accessible.Button
             Accessible.name: i18n("Close")
-            TapHandler { onTapped: view.store.message = "" }
+            Keys.onReturnPressed: messageClose.clicked()
+            Keys.onEnterPressed: messageClose.clicked()
+            onClicked: view.store.message = ""
+            background: Rectangle {
+                radius: view.tokens.radiusRow
+                color: messageClose.hovered ? view.tokens.chipFill : view.tokens.transparent
+                border.width: messageClose.visualFocus ? 2 : 0
+                border.color: view.tokens.focusRing
+            }
+            contentItem: Item {
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: 16
+                    height: 16
+                    source: "dialog-close"
+                    isMask: true
+                    color: view.tokens.textTertiary
+                }
+            }
+        }
+    }
+    // A button of the rail: a 40px rounded square with an icon, the accent bar at its left when selected.
+    component RailButton: T.AbstractButton {
+        id: railButton
+        property bool selected: false
+        implicitWidth: 64
+        implicitHeight: 40
+        hoverEnabled: true
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Keys.onReturnPressed: railButton.clicked()
+        Keys.onEnterPressed: railButton.clicked()
+        background: Item {
+            Kit.Fill {
+                x: 0
+                y: 10
+                width: 3
+                height: 20
+                radius: 1.5
+                visible: railButton.selected
+                colors: view.tokens.accentGradient
+            }
+            Rectangle {
+                x: 12
+                width: 40
+                height: 40
+                radius: view.tokens.radiusButton
+                color: railButton.selected ? view.tokens.chipFill
+                    : railButton.hovered ? view.tokens.glassBottom : view.tokens.transparent
+            }
+            Rectangle {  // the focus ring
+                x: 10
+                y: -2
+                width: 44
+                height: 44
+                radius: view.tokens.radiusButton + 2
+                color: view.tokens.transparent
+                border.width: 2
+                border.color: view.tokens.focusRing
+                visible: railButton.visualFocus
+            }
+        }
+        contentItem: Item {
+            Kirigami.Icon {
+                x: 22
+                y: 10
+                width: 20
+                height: 20
+                source: railButton.icon.name
+                isMask: true
+                color: railButton.selected ? view.tokens.textPrimary : view.tokens.textTertiary
+            }
         }
     }
     // A row of a sheet: a title and a line under it, something at the right (a switch, a value).
@@ -260,6 +341,7 @@ Item {
         anchors.fill: parent
         visible: opacity > 0
         opacity: open ? 1 : 0
+        onOpenChanged: if (open) closeButton.forceActiveFocus()
         Behavior on opacity { NumberAnimation { duration: view.tokens.durationFade; easing.type: Easing.OutCubic } }
         Rectangle {
             anchors.fill: parent
@@ -296,25 +378,34 @@ Item {
                 font.pixelSize: view.tokens.typeHeadline
                 font.weight: view.tokens.weightBold
             }
-            Rectangle {
+            T.AbstractButton {
+                id: closeButton
                 x: panel.width - view.tokens.space4 - width
                 y: view.tokens.space4
                 width: 36
                 height: 36
-                radius: view.tokens.radiusButton
-                color: closeHover.hovered ? view.tokens.chipFill : view.tokens.transparent
+                hoverEnabled: true
                 Accessible.role: Accessible.Button
                 Accessible.name: i18n("Close")
-                Kirigami.Icon {
-                    anchors.centerIn: parent
-                    width: 18
-                    height: 18
-                    source: "window-close"
-                    isMask: true
-                    color: view.tokens.textSecondary
+                Keys.onReturnPressed: closeButton.clicked()
+                Keys.onEnterPressed: closeButton.clicked()
+                onClicked: view.page = 0
+                background: Rectangle {
+                    radius: view.tokens.radiusButton
+                    color: closeButton.hovered ? view.tokens.chipFill : view.tokens.transparent
+                    border.width: closeButton.visualFocus ? 2 : 0
+                    border.color: view.tokens.focusRing
                 }
-                HoverHandler { id: closeHover }
-                TapHandler { onTapped: view.page = 0 }
+                contentItem: Item {
+                    Kirigami.Icon {
+                        anchors.centerIn: parent
+                        width: 18
+                        height: 18
+                        source: "window-close"
+                        isMask: true
+                        color: view.tokens.textSecondary
+                    }
+                }
             }
             Item {
                 id: sheetBody
@@ -331,7 +422,7 @@ Item {
     Item {
         anchors.fill: parent
         visible: !view.appMode
-        Kit.NovrinBackdrop { anchors.fill: parent; tokens: view.tokens }
+        Kit.NovrinBackdrop { anchors.fill: parent; tokens: view.tokens; live: view.live }
         ColumnLayout {
             id: compactColumn
             anchors.left: parent.left
@@ -348,6 +439,7 @@ Item {
                     status: view.connected ? "ok" : view.connecting ? "connecting"
                         : view.store.blocked || view.store.statusError !== "" ? "attn" : "off"
                     pulse: view.connecting
+                    live: view.live
                 }
                 // The state, then where it goes, then (connected) the tunnel and how long.
                 ColumnLayout {
@@ -405,9 +497,9 @@ Item {
         id: app
         anchors.fill: parent
         visible: view.appMode
-        Kit.NovrinBackdrop { anchors.fill: parent; tokens: view.tokens; animated: view.appMode }
+        Kit.NovrinBackdrop { anchors.fill: parent; tokens: view.tokens; live: view.live; animated: view.appMode }
 
-        // --- Rail: the app's icon, then Home, Locations and Settings --------------------------
+        // --- Rail: the app's icon, then Home, Locations and Settings; Refresh at the bottom ----
         Item {
             id: rail
             width: 64
@@ -438,44 +530,23 @@ Item {
                     model: [{ page: 0, title: i18n("Home"), icon: "go-home" },
                             { page: 1, title: i18n("Locations"), icon: "globe" },
                             { page: 3, title: i18n("Settings"), icon: "configure" }]
-                    delegate: Item {
-                        id: railItem
+                    delegate: RailButton {
                         required property var modelData
-                        readonly property bool selected: view.page === modelData.page
-                            || (view.page === 2 && modelData.page === 3)
                         width: rail.width
-                        height: 40
-                        Accessible.role: Accessible.Button
-                        Accessible.name: modelData.title
-                        Kit.Fill {
-                            x: 0
-                            y: 10
-                            width: 3
-                            height: 20
-                            radius: 1.5
-                            visible: railItem.selected
-                            colors: view.tokens.accentGradient
-                        }
-                        Rectangle {
-                            x: 12
-                            width: 40
-                            height: 40
-                            radius: view.tokens.radiusButton
-                            color: railItem.selected ? view.tokens.chipFill
-                                : railHover.hovered ? view.tokens.glassBottom : view.tokens.transparent
-                            Kirigami.Icon {
-                                anchors.centerIn: parent
-                                width: 20
-                                height: 20
-                                source: railItem.modelData.icon
-                                isMask: true
-                                color: railItem.selected ? view.tokens.textPrimary : view.tokens.textTertiary
-                            }
-                            HoverHandler { id: railHover }
-                            TapHandler { onTapped: view.page = railItem.modelData.page }
-                        }
+                        text: modelData.title
+                        icon.name: modelData.icon
+                        selected: view.page === modelData.page || (view.page === 2 && modelData.page === 3)
+                        onClicked: view.page = modelData.page
                     }
                 }
+            }
+            // Reads everything again: status, providers (a NordVPN sign-in done in its app) and places.
+            RailButton {
+                y: rail.height - height - view.tokens.space5
+                width: rail.width
+                text: i18n("Refresh")
+                icon.name: "view-refresh"
+                onClicked: view.store.refreshAll()
             }
         }
 
@@ -490,6 +561,7 @@ Item {
 
             Kit.HeroCard {
                 id: heroCard
+                live: view.live
                 x: home.gutter
                 y: home.gutter
                 width: home.width - 2 * home.gutter
@@ -527,6 +599,7 @@ Item {
                                 tokens: view.tokens
                                 status: step.done ? "ok" : step.current ? "connecting" : "waiting"
                                 pulse: step.current
+                                live: view.live
                             }
                             Line {
                                 x: 40
@@ -652,6 +725,7 @@ Item {
                 }
                 Kit.RoundAction {
                     id: hero
+                    live: view.live
                     anchors.centerIn: parent
                     tokens: view.tokens
                     mode: view.connected ? "connected" : view.connecting ? "connecting" : "idle"
@@ -726,15 +800,34 @@ Item {
                 delegate: Rectangle {
                     id: row
                     required property string modelData
+                    required property int index
                     readonly property bool current: view.isMarked(modelData)
                     width: ListView.view.width
                     height: 44
                     radius: view.tokens.radiusRow
                     color: current ? view.tokens.chipFill : rowHover.hovered ? view.tokens.glassBottom : view.tokens.transparent
+                    activeFocusOnTab: true
                     Accessible.role: Accessible.ListItem
                     Accessible.name: rowName.text
+                    Accessible.selected: row.current
+                    Accessible.onPressAction: view.store.location = row.modelData
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            event.accepted = true;
+                            view.store.location = row.modelData;
+                        }
+                    }
+                    onActiveFocusChanged: if (activeFocus) ListView.view.positionViewAtIndex(index, ListView.Contain)
                     HoverHandler { id: rowHover }
                     TapHandler { onTapped: view.store.location = row.modelData }
+                    Rectangle {  // the focus ring, inside the row (the list clips)
+                        anchors.fill: parent
+                        radius: view.tokens.radiusRow
+                        color: view.tokens.transparent
+                        border.width: 2
+                        border.color: view.tokens.focusRing
+                        visible: row.activeFocus
+                    }
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: view.tokens.space3

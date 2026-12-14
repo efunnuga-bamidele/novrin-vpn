@@ -12,6 +12,7 @@ T.AbstractButton {
 
     property Tokens tokens: Tokens {}
     property string mode: "idle"     // idle, connecting, connected
+    property bool live: true         // false while the window is hidden or minimised: nothing loops
     property real progress: 0        // 0..1, the ring
     property int progressDuration: tokens.durationRingStep
     property real diameter: tokens.roundDiameter
@@ -182,7 +183,7 @@ T.AbstractButton {
         property real opacity: 1
     }
     SequentialAnimation {
-        running: control.visible && !control.tokens.reducedMotion
+        running: control.live && control.visible && !control.tokens.reducedMotion
         loops: Animation.Infinite
         ParallelAnimation {
             NumberAnimation { target: breath; property: "scale"; from: 1; to: 1.06; duration: control.tokens.durationBreathe / 2; easing.type: Easing.InOutSine }

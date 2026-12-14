@@ -7,7 +7,8 @@
 # Usage: tools/render/render-vpn.sh OUTDIR [PREFIX]
 #   writes OUTDIR/PREFIXoff.png, …connecting, …connected (the app window's Connect page), …blocked,
 #   …locations, …providers, …settings (its other pages) and …popup-off, …popup-connected (the tray
-#   popup). PREFIX defaults to "vpn-desktop-".
+#   popup) and …focus (connected, five Tab presses: the Location tile with the focus ring).
+#   PREFIX defaults to "vpn-desktop-".
 #   tools/render/render-vpn.sh OUTDIR PREFIX kit renders only the design kit's sheet
 #   (tools/render/KitGallery.qml) to OUTDIR/PREFIXkit.png.
 #
@@ -19,7 +20,7 @@
 #
 # Look: RENDER_SCHEME (colour scheme, default NovrinEmber), RENDER_PLASMA_THEME (default novrin),
 # RENDER_ICON_THEME (default NovrinEmber), RENDER_FONT (default Inter,10).
-# One render by hand: tools/render/render-vpn.sh OUTDIR "" STATE [--page N] [--mode popup] [--size WxH]
+# One render by hand: tools/render/render-vpn.sh OUTDIR "" STATE [--page N] [--mode popup] [--size WxH] [--tab N]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "${HERE}/../.." && pwd)"
@@ -110,4 +111,5 @@ grab providers --state off --page 2
 grab settings --state off --page 3
 grab popup-off --state off --mode popup --size 396x0
 grab popup-connected --state connected --mode popup --size 396x0
+grab focus --state connected --tab 5
 ls "${OUT}/${PREFIX}"*.png

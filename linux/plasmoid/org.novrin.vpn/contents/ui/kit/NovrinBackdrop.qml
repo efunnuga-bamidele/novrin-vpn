@@ -9,6 +9,7 @@ Item {
 
     property Tokens tokens: Tokens {}
     property bool animated: false
+    property bool live: true         // false while the window is hidden or minimised: nothing loops
 
     clip: true
 
@@ -90,7 +91,7 @@ Item {
         property real offset: 0
     }
     SequentialAnimation {
-        running: backdrop.animated && backdrop.visible && !backdrop.tokens.reducedMotion
+        running: backdrop.live && backdrop.animated && backdrop.visible && !backdrop.tokens.reducedMotion
         loops: Animation.Infinite
         NumberAnimation {
             target: drift; property: "offset"; from: -40; to: 40

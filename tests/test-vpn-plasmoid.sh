@@ -484,6 +484,107 @@ sys.exit(0 if not bad else 1)
 PY
 result "packaging: the spec's %files matches the widget's tree and files-expected.txt (files and directories)" $?
 
+# Keyboard: every control the pointer can use in the window is reachable by Tab (a focusable control,
+# or activeFocusOnTab), works with Enter and Space, gives assistive technology a name and a role and
+# draws the focus ring; the switch draws it too; Escape closes an open sheet.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+ui = pathlib.Path(sys.argv[1])
+full = (ui / "FullView.qml").read_text(encoding="utf-8")
+tile = (ui / "kit" / "GlassTile.qml").read_text(encoding="utf-8")
+switch = (ui / "kit" / "NovrinSwitch.qml").read_text(encoding="utf-8")
+
+def objects(src):  # (type, text) of every QML object block, outermost first
+    out = []
+    for m in re.finditer(r"((?:\w+\.)?[A-Z]\w*)\s*\{", src):
+        depth = 0
+        for k in range(m.end() - 1, len(src)):
+            if src[k] == "{": depth += 1
+            elif src[k] == "}":
+                depth -= 1
+                if depth == 0: out.append((m.group(1), src[m.start():k + 1])); break
+    return out
+def resolve(src, kind, text):  # a use of an inline component, with the component's own definition
+    comp = re.search(r"component " + re.escape(kind) + r":\s*", src)
+    if not comp: return kind, text
+    base, body = next(o for o in objects(src[comp.end():]))
+    return base, body + "\n" + text
+def smallest(src, needle, within=None):
+    scope = within if within is not None else src
+    hits = [o for o in objects(scope) if needle in o[1]]
+    return resolve(src, *min(hits, key=lambda o: len(o[1]))) if hits else ("", "")
+def delegate(src, owner_needle):
+    owner = smallest(src, owner_needle)[1]
+    m = re.search(r"delegate:\s*", owner)
+    if not m: return "", ""
+    return resolve(src, *objects(owner[m.end():])[0])
+def component(src, name):
+    m = re.search(r"component " + name + r":\s*", src)
+    return objects(src[m.end():])[0][1] if m else ""
+
+CONTROLS = ("T.AbstractButton", "T.ItemDelegate", "T.Button", "T.Switch")
+def check(label, kind, text):
+    bad = []
+    control = kind in CONTROLS
+    if not text: return [f"{label}: not found"]
+    if not control and not re.search(r"\bactiveFocusOnTab:\s*(true|\w+\.interactive)\b", text): bad.append(f"{label}: not reachable by Tab")
+    if "Accessible.name:" not in text or "Accessible.role:" not in text: bad.append(f"{label}: no Accessible.name and role")
+    if not re.search(r"Key_Return|onReturnPressed", text) or not re.search(r"Key_Enter|onEnterPressed", text): bad.append(f"{label}: Enter does not activate it")
+    if not control and "Key_Space" not in text: bad.append(f"{label}: Space does not activate it")
+    if "focusRing" not in text or not re.search(r"\b(visualFocus|activeFocus)\b", text): bad.append(f"{label}: no focus ring")
+    return bad
+
+bad = []
+bad += check("rail items", *delegate(full, 'i18n("Home")'))
+bad += check("rail Refresh", *smallest(full, 'i18n("Refresh")'))
+bad += check("interactive tiles", "Item", tile)
+bad += check("location rows", *delegate(full, "model: locationsSheet.shown"))
+bad += check("sheet close", *smallest(full, 'i18n("Close")', component(full, "Sheet")))
+bad += check("message close", *smallest(full, 'i18n("Close")', component(full, "Message")))
+if "focusRing" not in switch or not re.search(r"\b(visualFocus|activeFocus)\b", switch): bad.append("switch: no focus ring")
+if not re.search(r'Shortcut \{[^}]*sequences?: [^\n]*(Escape|StandardKey\.Cancel)[^}]*onActivated: view\.page = 0', full, re.S):
+    bad.append("Escape does not close an open sheet")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "keyboard: rail, Refresh, tiles, location rows and both close buttons take Tab, Enter and Space, are named, show the ring; Escape closes a sheet" $?
+
+# Refresh: a rail button reads everything again (a NordVPN sign-in done in its app shows up); so does
+# the window each time it is shown again.
+python3 - "${UI}/FullView.qml" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+ok = (re.search(r'RailButton \{[^}]*text: i18n\("Refresh"\)[^}]*icon\.name: "view-refresh"[^}]*onClicked: view\.store\.refreshAll\(\)', src, re.S) is not None
+      and re.search(r"onLiveChanged: if \(view\.live && view\.store\.windowed\) view\.store\.refreshAll\(\)", src) is not None)
+sys.exit(0 if ok else 1)
+PY
+result "refresh: a Refresh rail button (view-refresh) calls refreshAll(); the window reads again when shown" $?
+
+# Idle: every endless animation of the kit and the view's 1 s clock run only while the window is
+# shown (live: visible, not minimised); the view passes live to each kit piece that animates.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+ui = pathlib.Path(sys.argv[1])
+full = (ui / "FullView.qml").read_text(encoding="utf-8")
+bad = []
+for f in sorted((ui / "kit").glob("*.qml")):
+    src = f.read_text(encoding="utf-8")
+    for m in re.finditer(r"running: ([^\n]*)\n\s*loops: Animation\.Infinite", src):
+        if not re.search(r"\b\w+\.live &&", m.group(1)): bad.append(f"{f.name}: runs while not live: {m.group(1)}")
+    if "Animation.Infinite" in src and "property bool live: true" not in src: bad.append(f"{f.name}: no live property")
+if not re.search(r"readonly property bool live: view\.visible && [^\n]*Window\.window[^\n]*Window\.Minimized", full): bad.append("FullView: no live")
+if not re.search(r"Timer \{[^}]*running: view\.live && view\.connected", full, re.S): bad.append("FullView: the clock runs while not live")
+for kind in ("NovrinBackdrop", "HeroCard", "RoundAction"):
+    for m in re.finditer(r"Kit\." + kind + r" \{", full):
+        if "live: view.live" not in full[m.end():m.end() + 400].split("\n        }")[0] and "live: view.live" not in full[m.start():m.start() + 200]:
+            bad.append(f"FullView: a {kind} without live")
+for m in re.finditer(r"Kit\.StatusDot \{([^}]*)\}", full):
+    if "pulse:" in m.group(1) and "live: view.live" not in m.group(1): bad.append("FullView: a pulsing StatusDot without live")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "idle: endless animations and the clock run only while the window is shown" $?
+
 # Wording: no promise the app cannot keep, anywhere in its QML (comments included): whole words,
 # any case.
 python3 - "${UI}" <<'PY'

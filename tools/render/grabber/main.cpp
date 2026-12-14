@@ -4,13 +4,15 @@
 // Dev only: never packaged, never run by CI. Run it through tools/render/render-vpn.sh.
 //
 // Usage: novrin-vpn-grab --qml FILE --out FILE.png [--state NAME] [--page N] [--mode window|popup]
-//                        [--size WxH] [--settle MS]
+//                        [--size WxH] [--settle MS] [--tab N]
 // --state is read by the mock DataSource (stubs/org/kde/plasma/plasma5support) from the arguments.
 // --mode window is plasmawindowed (Application form factor: the app with a sidebar); popup is the
 // tray popup (Horizontal form factor, expanded), sized to its own height when --size gives H=0.
+// --tab N presses Tab N times before the grab, as a keyboard would, to show the focused control's ring.
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QImage>
 #include <QPalette>
 #include <QQmlComponent>
@@ -159,7 +161,8 @@ int main(int argc, char **argv)
                   {"page", "FullView page (0 Connect, 1 Locations, 2 Providers, 3 Settings)", "n", "0"},
                   {"mode", "window or popup", "mode", "window"},
                   {"size", "WxH (popup: H=0 is its own height)", "size", "1120x680"},
-                  {"settle", "ms to wait before the grab", "ms", "1500"}});
+                  {"settle", "ms to wait before the grab", "ms", "1500"},
+                  {"tab", "Tab presses before the grab", "n", "0"}});
     p.process(app);
     const QStringList wh = p.value("size").split('x');
     const bool popup = p.value("mode") == "popup";
@@ -200,6 +203,7 @@ int main(int argc, char **argv)
         view.setColor(QGuiApplication::palette().color(QPalette::Window));
     }
     view.show();
+    view.requestActivate();
 
     const int settle = p.value("settle").toInt();
     QTimer::singleShot(settle, &app, [&] {
@@ -208,7 +212,19 @@ int main(int argc, char **argv)
             const QQmlProperty h(root->fullItem(), "Layout.preferredHeight", qmlContext(root->fullItem()));
             view.resize(view.width(), qRound(h.read().toReal()));
         }
-        QTimer::singleShot(popup ? 400 : 0, &app, [&] {
+        const int tabs = p.value("tab").toInt();
+        for (int i = 0; i < tabs; ++i) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+            QKeyEvent release(QEvent::KeyRelease, Qt::Key_Tab, Qt::NoModifier);
+            QGuiApplication::sendEvent(&view, &press);
+            QGuiApplication::sendEvent(&view, &release);
+        }
+        if (tabs > 0) {
+            QQuickItem *f = view.activeFocusItem();
+            fprintf(stderr, "focus after %d Tab: %s %s\n", tabs, f ? f->metaObject()->className() : "none",
+                    f ? qPrintable(f->property("title").toString() + f->property("text").toString()) : "");
+        }
+        QTimer::singleShot(popup ? 400 : tabs > 0 ? 100 : 0, &app, [&] {
             const QImage img = view.grabWindow();
             if (img.isNull() || !img.save(p.value("out"))) {
                 fprintf(stderr, "could not grab or save %s\n", qPrintable(p.value("out")));

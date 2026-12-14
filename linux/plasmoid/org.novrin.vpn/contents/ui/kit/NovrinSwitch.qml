@@ -1,5 +1,6 @@
 // Novrin app kit: an on/off switch in the Novrin look, 48x28: a glass track that fills with the
-// blue-to-teal gradient when on, and a white knob that springs across. Original Novrin work.
+// blue-to-teal gradient when on, and a white knob that springs across; the focus ring around it
+// while it has the keyboard's focus. Original Novrin work.
 import QtQuick
 import QtQuick.Templates as T
 
@@ -29,6 +30,15 @@ T.Switch {
             colors: control.tokens.switchOnGradient
             opacity: control.checked ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: control.tokens.durationHover } }
+        }
+        Rectangle {  // the focus ring, 2px just outside the track
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: control.tokens.radiusSwitch + 3
+            color: control.tokens.transparent
+            border.width: 2
+            border.color: control.tokens.focusRing
+            visible: control.visualFocus
         }
         Rectangle {  // the knob's shadow, 0 2 6
             x: knob.x

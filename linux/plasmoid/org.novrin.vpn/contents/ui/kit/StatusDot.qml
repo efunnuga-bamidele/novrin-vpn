@@ -11,6 +11,7 @@ Item {
     property string status: "ok"
     property int size: tokens.statusDot
     property bool pulse: false
+    property bool live: true         // false while the window is hidden or minimised: nothing loops
 
     readonly property color tint: status === "ok" ? tokens.statusOk
         : status === "attn" ? tokens.statusAttention
@@ -59,7 +60,7 @@ Item {
         opacity: dot.status === "waiting" ? dot.tokens.waitingOpacity : 1
     }
     SequentialAnimation {
-        running: dot.pulse && dot.visible && !dot.tokens.reducedMotion
+        running: dot.live && dot.pulse && dot.visible && !dot.tokens.reducedMotion
         loops: Animation.Infinite
         onRunningChanged: if (!running) core.opacity = Qt.binding(() => dot.status === "waiting" ? dot.tokens.waitingOpacity : 1)
         NumberAnimation { target: core; property: "opacity"; from: 1; to: 0.35; duration: 500; easing.type: Easing.InOutSine }
