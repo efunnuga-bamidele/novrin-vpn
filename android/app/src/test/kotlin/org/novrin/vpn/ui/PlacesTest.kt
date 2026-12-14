@@ -51,4 +51,13 @@ class PlacesTest {
         assertNull(connectTarget(null, null, list))
         assertNull(connectTarget(berlin.name, null, null))
     }
+
+    @Test
+    fun `a pick switches the tunnel only to another location while it is up or on its way`() {
+        assertEquals(false, pickSwitches(VpnStatus.Connected(berlin.name), berlin))
+        assertEquals(false, pickSwitches(VpnStatus.Connecting(berlin.name), berlin))
+        assertEquals(true, pickSwitches(VpnStatus.Connected(berlin.name), london))
+        assertEquals(true, pickSwitches(VpnStatus.Connecting(berlin.name), london))
+        assertEquals(false, pickSwitches(VpnStatus.Down, london))
+    }
 }

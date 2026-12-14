@@ -27,6 +27,7 @@ enum class Glyph(val d: String) {
     Search("M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM16.5 16.5L21 21"),
     External("M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"),
     Check("M6 12.5l4 4 8-9"),
+    Refresh("M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5"),
     Gear(gear()),
 }
 

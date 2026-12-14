@@ -46,3 +46,13 @@ fun connectedAtAfter(prev: VpnStatus, next: VpnStatus, prevAt: Long?, now: Long)
 /** What Connect connects to: the chosen location, else the last one, when the list has it. */
 fun connectTarget(chosen: String?, last: String?, locations: List<Location>?): Location? =
     (chosen ?: last)?.let { name -> locations?.firstOrNull { it.name == name } }
+
+/** The location the tunnel is up on or on its way to; null while it is down. */
+fun inUse(status: VpnStatus): String? = when (status) {
+    is VpnStatus.Connected -> status.location
+    is VpnStatus.Connecting -> status.location
+    else -> null
+}
+
+/** Whether a pick of [loc] in the list switches the tunnel: while it is up (or on its way) to another location. */
+fun pickSwitches(status: VpnStatus, loc: Location): Boolean = status.active && inUse(status) != loc.name

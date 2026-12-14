@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.delay
 import org.novrin.vpn.R
 import org.novrin.vpn.VpnState
 import org.novrin.vpn.VpnViewModel
@@ -61,15 +58,11 @@ fun VpnApp(vm: VpnViewModel) {
 
     // The location picked in the list this session; until then the tile shows the last one.
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(connectedAt) {
-        while (connectedAt != null) { now = SystemClock.elapsedRealtime(); delay(1000) }
-    }
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
 
     val state = VpnScreenState(
         status = status,
-        connectedSeconds = connectedAt?.let { (now - it).coerceAtLeast(0) / 1000 },
+        connectedAt = connectedAt,
         chosen = chosen,
         lastLocation = vm.last.location,
         reconnectLast = vm.last.reconnectLast,
@@ -89,10 +82,10 @@ fun VpnApp(vm: VpnViewModel) {
             }
         },
         disconnect = { vm.disconnect() },
-        // A pick while up (or on its way) switches to it; otherwise Connect uses it.
+        // A pick while up (or on its way) to another location switches to it; otherwise Connect uses it.
         pick = { loc ->
             chosen = loc.name
-            if (status.active && vm.hasKey) withConsent { vm.connect(loc) }
+            if (pickSwitches(status, loc) && vm.hasKey) withConsent { vm.connect(loc) }
         },
         setQuery = { vm.query = it },
         retry = { vm.refresh() },

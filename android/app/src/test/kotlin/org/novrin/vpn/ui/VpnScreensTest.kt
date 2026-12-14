@@ -3,8 +3,13 @@ package org.novrin.vpn.ui
 import androidx.compose.material3.SnackbarHostState
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.net.UnknownHostException
+import android.os.SystemClock
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.novrin.vpn.core.Failure
 import org.novrin.vpn.core.Location
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.ui.look.NovrinTheme
@@ -30,21 +35,34 @@ class VpnScreensTest {
     )
     private val berlin = "Germany – Berlin"
     private val base = VpnScreenState(
-        status = VpnStatus.Down, connectedSeconds = null, chosen = null, lastLocation = berlin, reconnectLast = true,
+        status = VpnStatus.Down, connectedAt = null, chosen = null, lastLocation = berlin, reconnectLast = true,
         hasKey = true, nordInstalled = true, version = "1.0.0", list = ListState(list), query = "",
     )
     private val actions = VpnActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 
-    private fun shot(name: String, state: VpnScreenState, sheet: Sheet = Sheet.None) =
+    private fun shot(name: String, state: VpnScreenState, sheet: Sheet = Sheet.None, fontScale: Float = 1f) =
         captureRoboImage("build/outputs/roborazzi/vpn-android-$name.png") {
-            NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState(), sheet) }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState(), sheet) }
+            }
         }
 
     @Test fun start() = shot("start", base)
 
     @Test fun connecting() = shot("connecting", base.copy(status = VpnStatus.Connecting(berlin)))
 
-    @Test fun connected() = shot("connected", base.copy(status = VpnStatus.Connected(berlin), connectedSeconds = 3))
+    @Test fun connected() = shot("connected", base.copy(status = VpnStatus.Connected(berlin), connectedAt = SystemClock.elapsedRealtime() - 3_000))
+
+    @Test fun failedFont13() = shot("failed-font13", base.copy(status = VpnStatus.Failed(Failure.NO_NETWORK)), fontScale = 1.3f)
+
+    @Test fun connectedLongNameFont13() {
+        val long = loc("Bosnia and Herzegovina", "Sarajevo", "BA")
+        shot(
+            "connected-long-font13",
+            base.copy(status = VpnStatus.Connected(long.name), connectedAt = SystemClock.elapsedRealtime() - 3_000, list = ListState(list + long)),
+            fontScale = 1.3f,
+        )
+    }
 
     @Test fun locationSheet() = shot("location-sheet", base, Sheet.Location)
 
@@ -55,5 +73,5 @@ class VpnScreensTest {
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-xhdpi")
-    fun tablet() = shot("tablet", base.copy(status = VpnStatus.Connected(berlin), connectedSeconds = 125))
+    fun tablet() = shot("tablet", base.copy(status = VpnStatus.Connected(berlin), connectedAt = SystemClock.elapsedRealtime() - 125_000))
 }
