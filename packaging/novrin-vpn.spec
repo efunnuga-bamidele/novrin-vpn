@@ -115,6 +115,10 @@ done
 %{plasmoiddir}/metadata.json
 
 %changelog
+* Mon Dec 14 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.3.0-1
+- New look for the widget: glass tiles, a status card with a globe, a round Connect button
+- Keyboard reach, a Refresh button, Locations marks the server in use, amber tray icon when blocked
+
 * Mon Dec 14 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.2.0-1
 - No Linux change; the version follows the Android app
 

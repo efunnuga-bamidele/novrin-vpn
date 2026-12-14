@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.0
+
+- **New look**, on the desktop and on Android: a deep navy window with glass tiles, a large status
+  card with a globe that turns teal when connected, and a round Connect / Disconnect button with a
+  ring while it connects. The same design as Novrin Shield and Novrin Memory Guard.
+- **Android**:
+  - When Surfshark's server list can't load, the message now says what failed (for example "Couldn't look up api.surfshark.com"), with Retry and a Refresh button.
+  - Picking a location selects it, and Connect goes there. While connected, a pick switches to it.
+  - Larger text, TalkBack labels, and touch targets of at least 48 dp.
+  - The status bar no longer overlaps the app.
+  - Tablets show the location list beside the controls.
+- **Desktop**:
+  - Keyboard reach (Tab, Enter, Escape).
+  - A Refresh button.
+  - Locations marks the server actually in use.
+  - "In use" follows the provider you used last, when it is ready.
+  - The tray icon is amber, not red, while the kill switch blocks the internet.
+  - Animations pause while the window is minimised.
+  - Settings shows only settings that can be changed.
+
 ## 1.2.0
 
 - **Novrin VPN for Android** (`org.novrin.vpn`, Android 10 and later). Surfshark as a real VPN on
