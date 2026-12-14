@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's shield as an outline with its N mark, white on transparent (themed icon,
+     notification and Quick Settings tile). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="260" android:scaleX="0.72" android:scaleY="0.72" android:translateY="-4">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="30" android:strokeLineJoin="round"
+            android:pathData="M256,96 L392,146 V246 C392,336 336,396 256,424 C176,396 120,336 120,246 V146 Z" />
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M208,318 V200 h26 l44,70 V200 h26 v118 h-26 l-44,-70 v70 z" />
+    </group>
+</vector>

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All user-facing text. StringsWordingTest bans words that promise more than a VPN does. -->
+<resources>
+    <string name="app_name">Novrin VPN</string>
+    <string name="channel_name">VPN status</string>
+    <string name="tile_label">Novrin VPN</string>
+
+    <string name="status_heading">Surfshark VPN</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="status_connecting_short">Connecting…</string>
+    <string name="status_connecting">Connecting to %1$s…</string>
+    <string name="status_connected">Connected to %1$s</string>
+    <string name="status_last">Last location: %1$s</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="quick_connect">Quick Connect</string>
+    <string name="consent_refused">Android\'s VPN permission was not given, so the app cannot connect.</string>
+    <string name="notice_not_connected">Novrin VPN did not connect</string>
+
+    <string name="failure_reconnect_off">\"Reconnect to my last country\" is off. Open the app and choose a location.</string>
+    <string name="failure_no_last_location">No location used yet. Open the app and choose one.</string>
+    <string name="failure_no_key">No Surfshark key yet. Open the app and import your Surfshark WireGuard file.</string>
+    <string name="failure_not_listed">That location is no longer in Surfshark\'s list. Open the app and choose another.</string>
+    <string name="failure_no_network">Could not reach the server. Check the internet connection.</string>
+    <string name="failure_tunnel">The tunnel could not start. Try again, or choose another location.</string>
+
+    <string name="key_heading">Surfshark key</string>
+    <string name="key_none">Import one WireGuard file from your Surfshark account (Manual setup → WireGuard). Its key works for every location.</string>
+    <string name="key_saved">A Surfshark key is saved on this phone, encrypted with Android\'s keystore. It is never shown again.</string>
+    <string name="key_import">Import Surfshark file</string>
+    <string name="key_replace">Replace Surfshark key</string>
+    <string name="key_remove">Remove Surfshark key</string>
+    <string name="key_remove_title">Remove the Surfshark key?</string>
+    <string name="key_remove_text">The VPN disconnects and the key is deleted from this phone. You can import a file again later.</string>
+    <string name="key_imported">Surfshark key imported.</string>
+    <string name="key_removed">Surfshark key removed.</string>
+    <string name="cancel">Cancel</string>
+    <string name="remove">Remove</string>
+    <string name="import_unreadable">That file could not be read.</string>
+    <string name="import_failed">The key could not be stored on this phone. Try the import again.</string>
+    <string name="conf_too_large">That file is too large to be a WireGuard file.</string>
+    <string name="conf_not_wireguard">That is not a WireGuard file: it needs a PrivateKey and a peer Endpoint.</string>
+    <string name="conf_endpoint_no_port">The file\'s Endpoint has no port number.</string>
+    <string name="conf_endpoint_not_address">The file\'s Endpoint is not a server address.</string>
+    <string name="conf_bad_private_key">The file\'s PrivateKey is not a WireGuard key.</string>
+    <string name="conf_no_address">The file has no Address line.</string>
+    <string name="conf_bad_address">The file\'s Address is not an IP address.</string>
+    <string name="conf_bad_dns">The file\'s DNS is not an IP address.</string>
+
+    <string name="locations_heading">Locations</string>
+    <string name="locations_search">Search country or city</string>
+    <string name="locations_refresh">Refresh</string>
+    <string name="locations_loading">Loading Surfshark locations…</string>
+    <string name="locations_unavailable">Could not load Surfshark\'s server list. Check the internet connection.</string>
+    <string name="locations_cached">Showing the saved list: the latest one could not be loaded.</string>
+    <string name="locations_none_match">No location matches.</string>
+    <string name="locations_need_key">Import your Surfshark file to connect.</string>
+
+    <string name="reconnect_last">Reconnect to my last country</string>
+    <string name="reconnect_last_text">Quick Connect, the Quick Settings tile and Android\'s always-on VPN use the last location.</string>
+
+    <string name="killswitch_heading">Kill switch</string>
+    <string name="killswitch_text">Android has its own kill switch. In the VPN settings, open Novrin VPN and turn on \"Always-on VPN\" and \"Block connections without VPN\". Android then lets no traffic out while the VPN is down. The app cannot turn these on for you; this button opens the page.</string>
+    <string name="killswitch_open">Open VPN settings</string>
+
+    <string name="nord_heading">NordVPN</string>
+    <string name="nord_text">NordVPN offers no way for another app to connect it or choose a country, so this app only opens the NordVPN app.</string>
+    <string name="nord_open">Open NordVPN</string>
+
+    <string name="about_heading">About</string>
+    <string name="about_text">Novrin VPN connects your own Surfshark account through WireGuard, using Surfshark\'s public server list. It sends nothing else anywhere and has no analytics. If you only use NordVPN on this phone, this app adds little beyond a shortcut to it.</string>
+    <string name="about_version">Version %1$s</string>
+</resources>

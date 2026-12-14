@@ -104,6 +104,9 @@ done
 %{plasmoiddir}/contents/ui/kit/StatTile.qml
 
 %changelog
+* Mon Dec 14 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.2.0-1
+- No Linux change; the version follows the Android app
+
 * Sun Dec 13 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.1.0-1
 - Quick Connect reconnects the last country used (reconnect-last on|off, connect last)
 

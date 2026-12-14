@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The VPN icon's shield, inner edge, N mark and signal dots, in the SVG's own 512 units, scaled
+     into the adaptive icon's 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="260" android:scaleX="0.72" android:scaleY="0.72" android:translateY="-4">
+        <path android:pathData="M256,96 L392,146 V246 C392,336 336,396 256,424 C176,396 120,336 120,246 V146 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="120" android:startY="424" android:endX="392" android:endY="96">
+                    <item android:offset="0" android:color="#7C5CFF" />
+                    <item android:offset="0.55" android:color="#3FA9FF" />
+                    <item android:offset="1" android:color="#2EE6C5" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:strokeColor="#380D1030" android:strokeWidth="6"
+            android:pathData="M256,126 L364,166 V248 C364,320 320,370 256,394 C192,370 148,320 148,248 V166 Z" />
+        <path android:fillColor="#0D1030"
+            android:pathData="M208,318 V200 h26 l44,70 V200 h26 v118 h-26 l-44,-70 v70 z" />
+        <path android:fillColor="#2EE6C5" android:pathData="M394,104 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 Z" />
+        <path android:fillColor="#9FE8FF" android:pathData="M425,78 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0 Z" />
+    </group>
+</vector>

@@ -23,6 +23,48 @@ opens as a window from the Start menu.
 
 Included in Novrin; updates arrive with system updates.
 
+## Android
+
+Novrin VPN for Android (`org.novrin.vpn`, Android 10 and later; phone and tablet use the same APK).
+Install it from the Novrin Store, or download `novrin-vpn-X.Y.Z.apk` from the
+[latest release](https://github.com/efunnuga-bamidele/novrin-vpn/releases/latest) and open it on
+the phone (Android asks you to allow installs from the app you opened it with).
+
+- **Surfshark** is a real VPN on the phone. Import one WireGuard `.conf` file from your Surfshark
+  account (Manual setup, WireGuard). The private key is encrypted on the phone and left out of
+  backups. Every location from Surfshark's public server list can be picked, with search;
+  Connect and Disconnect; "Reconnect to my last country"; a Quick Settings tile. It also connects
+  when Android starts it as the always-on VPN. IPv6 is routed into the tunnel, so it cannot
+  bypass it.
+- **Kill switch**: Android's own Always-on VPN with "Block connections without VPN". The app opens
+  that settings page; it cannot switch it on itself.
+- **NordVPN** has no public interface for other apps, so the app only has an "Open NordVPN" button.
+
+Limits: one VPN at a time (Android allows one), Surfshark only through an imported `.conf`, and
+Android 10 or later.
+
+The Gradle project is in `android/` (JDK 17, Android SDK with platform 35):
+
+```
+cd android && ./gradlew testDebugUnitTest lintDebug assembleDebug
+```
+
+## Android release signing
+
+A `vX.Y.Z` tag builds the release APK signed with the app's key, which lives only in GitHub Actions
+secrets. Create the key once, on your own computer:
+
+```
+scripts/make-android-keystore.sh            # writes ~/novrin-vpn-release.jks, alias novrin-vpn
+```
+
+It asks for a password without showing it and prints the `gh secret set` commands for the four
+secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`. Back up the keystore and its password offline: without them no update can
+be signed with the same key. A release run without all four secrets fails before building and
+names the missing ones. Without the keystore variables a local `assembleRelease` builds an
+unsigned `app-release-unsigned.apk`.
+
 ## Layout
 
 | Path | Installed as |
