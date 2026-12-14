@@ -62,6 +62,9 @@ android {
             val coreSources = layout.projectDirectory.dir("src/main/kotlin/org/novrin/vpn/core")
             test.systemProperty("novrin.coreSources", coreSources.asFile.absolutePath)
             test.inputs.dir(coreSources).withPropertyName("coreSources").withPathSensitivity(PathSensitivity.RELATIVE)
+            val stringsXml = layout.projectDirectory.file("src/main/res/values/strings.xml")
+            test.systemProperty("novrin.stringsXml", stringsXml.asFile.absolutePath)
+            test.inputs.file(stringsXml).withPropertyName("stringsXml").withPathSensitivity(PathSensitivity.RELATIVE)
             test.testLogging {
                 events("skipped", "failed")
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

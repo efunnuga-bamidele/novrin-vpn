@@ -1,15 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Surfshark's public server list (a plain GET, no account data). Task 2 adds the VPN service
-         and its permissions. No location, no analytics. -->
+    <!-- Surfshark's public server list and the tunnel itself. No location, no analytics. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Finds a network that is not a VPN to look up the server's name (vpn/Endpoint.kt). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The VPN's status notification (with Disconnect); asked for on Android 13+ at the first Connect. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 14+ needs a foreground service type (developer.android.com/develop/background-work/
+         services/fg-service-types). Not systemExempted: its VPN case is checked only at run time
+         (the VPN consent), and lint accepts it only with an exact-alarm permission this app has no
+         use for. specialUse has no run-time prerequisite and names its use below. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- Only NordVPN's package is looked up (the "Open NordVPN" card); no QUERY_ALL_PACKAGES. -->
+    <queries>
+        <package android:name="com.nordvpn.android" />
+    </queries>
 
     <!-- No backups: the Surfshark key (encrypted, in noBackupFilesDir) never leaves the phone, and
          the data extraction rules exclude everything from cloud backup and device transfer too. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.NovrinVpn">
@@ -21,5 +38,36 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The WireGuard library's own service is replaced by NovrinVpnService (its subclass), so
+             always-on VPN finds exactly one service. -->
+        <service
+            android:name="com.wireguard.android.backend.GoBackend$VpnService"
+            tools:node="remove" />
+        <service
+            android:name=".vpn.NovrinVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="VPN tunnel (VpnService) kept up while connected, with a Disconnect action" />
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" />
+        </service>
+        <service
+            android:name=".vpn.QuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
