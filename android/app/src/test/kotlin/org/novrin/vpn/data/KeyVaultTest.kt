@@ -91,6 +91,18 @@ class KeyVaultTest {
     }
 
     @Test
+    fun `remove deletes the sealed key even when the Keystore throws`() {
+        val f = sealed()
+        val keys = object : KeySource {
+            override fun get(): SecretKey? = null
+            override fun getOrCreate(): SecretKey = throw KeyStoreException("x")
+            override fun delete() = throw KeyStoreException("x")
+        }
+        KeyVault(f, keys).remove()
+        assertFalse(f.exists())
+    }
+
+    @Test
     fun `save reports failure when the Keystore cannot make its key`() {
         for (e in listOf(ProviderException("x"), KeyStoreException("x"), NoSuchAlgorithmException("x"))) {
             val vault = KeyVault(File(dir, "k.bin"), FailingKeys(e))

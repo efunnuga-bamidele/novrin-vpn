@@ -63,8 +63,13 @@ class KeyVault(private val file: File, private val keys: KeySource) {
     }
 
     /** "Remove Surfshark key": the file and the Keystore key both go. */
+    /** The sealed file goes first, so a Keystore that throws on delete still leaves no usable key. */
     fun remove() {
         file.delete()
-        keys.delete()
+        try {
+            keys.delete()
+        } catch (_: Exception) {
+            // The Keystore entry stays; without the sealed file it decrypts nothing.
+        }
     }
 }
