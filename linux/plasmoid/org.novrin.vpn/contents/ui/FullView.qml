@@ -342,21 +342,29 @@ Item {
                         : view.store.blocked || view.store.statusError !== "" ? "attn" : "off"
                     pulse: view.connecting
                 }
+                // The state, then where it goes, then (connected) the tunnel and how long.
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
                     Line {
                         Layout.fillWidth: true
-                        text: view.caption()
+                        text: view.connected ? i18n("Connected") : view.caption()
                         font.pixelSize: view.tokens.typeBody
                         font.weight: view.tokens.weightBold
                     }
                     Line {
                         Layout.fillWidth: true
-                        text: view.connected ? view.protocol() + " · " + view.elapsed()
-                            : view.connecting ? view.targetPlace()
+                        visible: text !== ""
+                        text: !view.store.statusRead || view.store.statusError !== "" ? ""
+                            : view.connected || view.connecting ? view.targetPlace()
                             : i18n("Selected: %1", view.targetPlace())
                         color: view.tokens.textSecondary
+                    }
+                    Line {
+                        Layout.fillWidth: true
+                        visible: view.connected
+                        text: view.protocol() + " · " + view.elapsed()
+                        color: view.tokens.textTertiary
                         font.pixelSize: view.tokens.typeCaption
                     }
                 }
@@ -573,6 +581,7 @@ Item {
                     title: i18n("Reconnect to my last country")
                     emblem: view.img("emblem-refresh")
                     status: view.st.last_label ? i18n("Last: %1", view.place(view.countryOf(view.st.last_label))) : i18n("Nothing yet")
+                    statusRightMargin: view.tokens.switchWidth + view.tokens.space3
                     Kit.NovrinSwitch {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
@@ -594,6 +603,7 @@ Item {
                     title: i18n("Kill switch")
                     emblem: view.img("emblem-kill-switch")
                     status: view.store.blocked ? i18n("Blocking the internet") : i18n("Blocks the internet if the tunnel drops")
+                    statusRightMargin: view.tokens.switchWidth + view.tokens.space3
                     statusKind: view.store.blocked ? "attn" : ""
                     Kit.NovrinSwitch {
                         anchors.right: parent.right
@@ -814,6 +824,7 @@ Item {
                             primary: view.chosen === "nordvpn"
                             text: view.chosen === "nordvpn" ? i18n("In use") : i18n("Use NordVPN")
                             enabled: !view.busy && view.chosen !== "nordvpn"
+                            opacity: primary || enabled ? 1 : 0.45  // In use is a state: not dimmed
                             onClicked: view.useProvider("nordvpn")
                         }
                     }
@@ -848,22 +859,25 @@ Item {
                         onLinkActivated: link => Qt.openUrlExternally(link)
                         HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     }
-                    Flow {
+                    PillButton {
+                        text: i18n("Add Surfshark config…")
+                        enabled: !view.busy
+                        onClicked: configPicker.open()
+                    }
+                    // As NordVPN's: its app at the left, In use (or Use) at the right.
+                    RowLayout {
                         Layout.fillWidth: true
                         spacing: view.tokens.space2
-                        PillButton {
-                            text: i18n("Add Surfshark config…")
-                            enabled: !view.busy
-                            onClicked: configPicker.open()
-                        }
                         PillButton {
                             text: i18n("Open Surfshark app")
                             onClicked: view.store.openApp("surfshark")
                         }
+                        Item { Layout.fillWidth: true }
                         PillButton {
                             primary: view.chosen === "surfshark"
                             text: view.chosen === "surfshark" ? i18n("In use") : i18n("Use Surfshark")
                             enabled: !view.busy && view.chosen !== "surfshark"
+                            opacity: primary || enabled ? 1 : 0.45  // In use is a state: not dimmed
                             onClicked: view.useProvider("surfshark")
                         }
                     }
@@ -883,17 +897,7 @@ Item {
                 Column {
                     id: settingsColumn
                     width: parent.width
-                    // The tray entry loads with the desktop at sign-in and always shows: no switch.
-                    SheetRow {
-                        title: i18n("Start when I sign in")
-                        subtitle: i18n("The VPN entry starts with the desktop")
-                        value: i18n("On")
-                    }
-                    SheetRow {
-                        title: i18n("Show in the system tray")
-                        subtitle: i18n("Its colour shows the connection at a glance")
-                        value: i18n("On")
-                    }
+                    // Only what can be changed here; novrin-vpn status reports no tunnel protocol, so none is shown.
                     SheetRow {
                         title: i18n("Auto-connect on open Wi-Fi")
                         subtitle: i18n("Connects when you join a Wi-Fi network without a password")
@@ -908,11 +912,6 @@ Item {
                                 view.store.setAutoconnect(want);
                             }
                         }
-                    }
-                    SheetRow {
-                        title: i18n("Tunnel")
-                        subtitle: i18n("How the connection is carried")
-                        value: view.protocol()
                     }
                     SheetRow {
                         title: i18n("Providers")

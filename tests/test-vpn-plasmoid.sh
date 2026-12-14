@@ -427,5 +427,19 @@ result "R21: main.qml leaves the window title at the plasmoid's name, which the 
 ! grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${PLASMOID}/contents/ui/main.qml"
 result "R22: onExpandedChanged reads root.expanded, not a bare expanded" $?
 
+# Wording: no promise the app cannot keep, anywhere in its QML (comments included): whole words,
+# any case.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+BANNED = re.compile(r"(?<![\w-])(protected|protection|secure|safe|anonymous|untraceable|military-grade|not\s+private)(?![\w-])", re.I)
+bad = []
+for f in sorted(pathlib.Path(sys.argv[1]).rglob("*.qml")):
+    for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+        for m in BANNED.finditer(line): bad.append(f"{f.name}:{n}: {m.group(0)}")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "wording: no protected, protection, secure, safe, anonymous, untraceable, military-grade or \"not private\" in the QML" $?
+
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]

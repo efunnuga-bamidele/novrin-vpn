@@ -18,6 +18,7 @@ Item {
     property real radius: tokens.radiusTile
     property real padding: tokens.tilePadding
     property bool interactive: false
+    property real statusRightMargin: 0  // room kept at the status line's right (a switch there)
     readonly property bool hovered: mouse.containsMouse
     default property alias content: inner.data
     signal clicked()
@@ -93,11 +94,15 @@ Item {
             smooth: true
         }
         Row {
+            id: statusRow
             anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.rightMargin: tile.statusRightMargin
             anchors.bottom: parent.bottom
             spacing: tile.statusLarge ? tile.tokens.space2 : 6
             visible: tile.status.length > 0
             StatusDot {
+                id: statusDot
                 anchors.verticalCenter: parent.verticalCenter
                 tokens: tile.tokens
                 status: tile.statusKind
@@ -105,7 +110,11 @@ Item {
                 pulse: tile.statusKind === "connecting"
                 visible: tile.statusKind.length > 0
             }
-            Text {
+            Text {  // up to two lines, then elided
+                width: statusRow.width - (statusDot.visible ? statusDot.width + statusRow.spacing : 0)
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
                 text: tile.status
                 color: tile.statusLarge ? tile.tokens.textPrimary : tile.tokens.textTertiary
                 font.family: tile.tokens.fontFamily

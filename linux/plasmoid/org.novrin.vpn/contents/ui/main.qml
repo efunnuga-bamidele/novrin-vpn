@@ -215,7 +215,7 @@ PlasmoidItem {
         vpn(["surfshark", "remove", profile], finished(i18n("The Surfshark location"), i18n("%1 was removed.", profile)));
     }
 
-    // --- Protection ---
+    // --- Kill switch, auto-connect, reconnect ---
     function setKillswitch(on) {
         if (!act("killswitch")) return;
         const done = finished(i18n("The kill switch"), on ? i18n("The internet is blocked whenever the VPN is not connected.")
@@ -309,8 +309,8 @@ PlasmoidItem {
         store: root
         // In its own window: an app with a rail (64) beside its 1056x680 content. In the tray: a compact popup.
         Layout.preferredWidth: root.windowed ? 1120 : Kirigami.Units.gridUnit * 22
-        Layout.preferredHeight: root.windowed ? 680 : Math.max(Kirigami.Units.gridUnit * 14, implicitHeight)
+        Layout.preferredHeight: root.windowed ? 680 : implicitHeight
         Layout.minimumWidth: root.windowed ? Kirigami.Units.gridUnit * 52 : Kirigami.Units.gridUnit * 18
-        Layout.minimumHeight: root.windowed ? Kirigami.Units.gridUnit * 34 : Kirigami.Units.gridUnit * 12
+        Layout.minimumHeight: root.windowed ? Kirigami.Units.gridUnit * 34 : implicitHeight
     }
 }
