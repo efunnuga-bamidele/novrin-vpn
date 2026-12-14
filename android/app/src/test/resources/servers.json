@@ -1,0 +1,22 @@
+[
+ {"country":"Albania","countryCode":"AL","region":"Europe","regionCode":"EU","location":"Tirana","connectionName":"al-tia.prod.surfshark.com","pubKey":"QWxiYW5pYVRpcmFuYUZha2VQdWJsaWNLZXkwMDAwMDA=","tags":["p2p"],"type":"generic","id":"1","coordinates":{"latitude":41.33,"longitude":19.82},"flagUrl":"https://example.invalid/al.svg","transitCluster":null,"createdAt":"2023-01-01T00:00:00Z","updatedAt":"2026-12-11T00:00:00Z","info":[{"id":"a","entry":{"value":"x"}}],"load":21},
+ {"country":"Germany","countryCode":"DE","region":"Europe","location":"Berlin","connectionName":"de-ber.prod.surfshark.com","pubKey":"R2VybWFueUJlcmxpbkZha2VQdWJsaWNLZXlCdXN5MDA=","type":"generic","load":80},
+ {"country":"Germany","countryCode":"DE","region":"Europe","location":"Berlin","connectionName":"de-ber-v2.prod.surfshark.com","pubKey":"R2VybWFueUJlcmxpbkZha2VQdWJsaWNLZXlRdWlldDA=","type":"generic","load":12.5},
+ {"country":"Germany","countryCode":"DE","region":"Europe","location":"Berlin","connectionName":"de-ber-v3.prod.surfshark.com","pubKey":"R2VybWFueUJlcmxpbkZha2VQdWJsaWNLZXlUaWVkMDA=","type":"generic","load":12.5},
+ {"country":"Germany","countryCode":"DE","region":"Europe","location":"Frankfurt am Main","connectionName":"de-fra.prod.surfshark.com","pubKey":"R2VybWFueUZyYW5rZnVydEZha2VQdWJsaWNLZXkwMDA=","type":"generic","load":"busy"},
+ {"country":"Brazil","countryCode":"BR","region":"The Americas","location":"São Paulo","connectionName":"br-sao.prod.surfshark.com","pubKey":"QnJhemlsU2FvUGF1bG9GYWtlUHVibGljS2V5MDAwMDA=","type":"generic","load":40},
+ {"country":"  United Kingdom ","countryCode":"GB","region":"Europe","location":" London","connectionName":"uk-lon.prod.surfshark.com","pubKey":"VW5pdGVkS2luZ2RvbUxvbmRvbkZha2VQdWJsaWNLZXk=","type":"generic","load":true},
+ {"country":"Curaçao","countryCode":"CW","region":"The Americas","location":"Willemstad","connectionName":"cw-wil.prod.surfshark.com","pubKey":"Q3VyYWNhb1dpbGxlbXN0YWRGYWtlUHVibGljS2V5MDA=","type":"generic"},
+ {"country":"Obfuscated","countryCode":"OB","location":"Nowhere","connectionName":"ob-now.prod.surfshark.com","type":"obfuscated","load":1},
+ {"country":"Evil","countryCode":"EV","location":"Elsewhere","connectionName":"ev-els.prod.surfshark.com.evil.example","pubKey":"RXZpbEVsc2V3aGVyZUZha2VQdWJsaWNLZXkwMDAwMDA=","load":1},
+ {"country":"Upper","countryCode":"UP","location":"Case","connectionName":"UP-CAS.prod.surfshark.com","pubKey":"VXBwZXJDYXNlRmFrZVB1YmxpY0tleTAwMDAwMDAwMDA=","load":1},
+ {"country":"Shortkey","countryCode":"SK","location":"Town","connectionName":"sk-tow.prod.surfshark.com","pubKey":"c2hvcnQ=","load":1},
+ {"country":"Control\u0007Land","countryCode":"CL","location":"Bell","connectionName":"cl-bel.prod.surfshark.com","pubKey":"Q29udHJvbExhbmRCZWxsRmFrZVB1YmxpY0tleTAwMDA=","load":1},
+ {"country":"Longcity","countryCode":"LC","location":"Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","connectionName":"lc-aaa.prod.surfshark.com","pubKey":"TG9uZ2NpdHlGYWtlUHVibGljS2V5MDAwMDAwMDAwMDA=","load":1},
+ {"country":"   ","countryCode":"BL","location":"Blank","connectionName":"bl-bla.prod.surfshark.com","pubKey":"QmxhbmtDb3VudHJ5RmFrZVB1YmxpY0tleTAwMDAwMDA=","load":1},
+ {"country":7,"countryCode":"NU","location":"Number","connectionName":"nu-num.prod.surfshark.com","pubKey":"TnVtYmVyQ291bnRyeUZha2VQdWJsaWNLZXkwMDAwMDA=","load":1},
+ {"country":"Keyspace","countryCode":"KS","location":"Padded","connectionName":"ks-pad.prod.surfshark.com","pubKey":" S2V5c3BhY2VQYWRkZWRGYWtlUHVibGljS2V5MDAwMDA=","load":1},
+ "not an object",
+ null,
+ [1, 2]
+]

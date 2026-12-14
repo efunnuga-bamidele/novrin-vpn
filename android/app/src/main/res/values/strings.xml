@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All user-facing text. -->
+<resources>
+    <string name="app_name">Novrin VPN</string>
+    <string name="locations_loading">Loading Surfshark locations…</string>
+    <string name="locations_unavailable">Could not load Surfshark\'s server list. Check the internet connection.</string>
+</resources>
