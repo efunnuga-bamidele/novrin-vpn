@@ -90,18 +90,29 @@ done
 %{_datadir}/icons/hicolor/256x256/apps/org.novrin.vpn.png
 %dir %{plasmoiddir}
 %dir %{plasmoiddir}/contents
+%dir %{plasmoiddir}/contents/images
 %dir %{plasmoiddir}/contents/ui
 %dir %{plasmoiddir}/contents/ui/kit
-%{plasmoiddir}/metadata.json
+%{plasmoiddir}/contents/images/emblem-external-link.svg
+%{plasmoiddir}/contents/images/emblem-key.svg
+%{plasmoiddir}/contents/images/emblem-kill-switch.svg
+%{plasmoiddir}/contents/images/emblem-location.svg
+%{plasmoiddir}/contents/images/emblem-power.svg
+%{plasmoiddir}/contents/images/emblem-refresh.svg
+%{plasmoiddir}/contents/images/globe-connected.svg
+%{plasmoiddir}/contents/images/globe-off.svg
+%{plasmoiddir}/contents/images/globe.svg
 %{plasmoiddir}/contents/ui/FullView.qml
+%{plasmoiddir}/contents/ui/kit/Fill.qml
+%{plasmoiddir}/contents/ui/kit/GlassTile.qml
+%{plasmoiddir}/contents/ui/kit/HeroCard.qml
+%{plasmoiddir}/contents/ui/kit/NovrinBackdrop.qml
+%{plasmoiddir}/contents/ui/kit/NovrinSwitch.qml
+%{plasmoiddir}/contents/ui/kit/RoundAction.qml
+%{plasmoiddir}/contents/ui/kit/StatusDot.qml
+%{plasmoiddir}/contents/ui/kit/Tokens.qml
 %{plasmoiddir}/contents/ui/main.qml
-%{plasmoiddir}/contents/ui/kit/Backdrop.qml
-%{plasmoiddir}/contents/ui/kit/ChoiceCard.qml
-%{plasmoiddir}/contents/ui/kit/GlassCard.qml
-%{plasmoiddir}/contents/ui/kit/HeroButton.qml
-%{plasmoiddir}/contents/ui/kit/SectionHeader.qml
-%{plasmoiddir}/contents/ui/kit/SidebarButton.qml
-%{plasmoiddir}/contents/ui/kit/StatTile.qml
+%{plasmoiddir}/metadata.json
 
 %changelog
 * Mon Dec 14 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.2.0-1

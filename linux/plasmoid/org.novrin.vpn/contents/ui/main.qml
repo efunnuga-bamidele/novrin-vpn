@@ -30,7 +30,6 @@ PlasmoidItem {
     property bool messageOk: true
     property var pending: ({})         // source name -> function(answer)
     property int runs: 0
-    property double now: Date.now()
 
     readonly property bool windowed: Plasmoid.formFactor === PlasmaCore.Types.Planar || Plasmoid.formFactor === PlasmaCore.Types.Application
     readonly property bool viewOpen: expanded || windowed
@@ -38,8 +37,12 @@ PlasmoidItem {
     readonly property string vpnState: acting === "connect" && vpnStatus.state !== "connected" ? "connecting"
         : (vpnStatus.state || "disconnected")
     readonly property bool blocked: vpnState === "disconnected" && vpnStatus.killswitch === "on"
+    // The side shown: the one chosen here, else the one connected, else the last one used when it is
+    // ready (NordVPN signed in, a Surfshark config), else a guess from readiness.
     readonly property string shownProvider: provider !== "" ? provider
         : vpnStatus.provider === "nordvpn" || vpnStatus.provider === "surfshark" ? vpnStatus.provider
+        : vpnStatus.last_provider === "nordvpn" && providers.nordvpn === "Ready" ? "nordvpn"
+        : vpnStatus.last_provider === "surfshark" && profiles.length > 0 ? "surfshark"
         : providers.surfshark === "Ready" && providers.nordvpn !== "Ready" ? "surfshark" : "nordvpn"
     // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with. Quick Connect
     // goes to the last provider (status last_provider), which need not be the one shown.
@@ -64,12 +67,12 @@ PlasmoidItem {
     switchHeight: Kirigami.Units.gridUnit * 20
     preferredRepresentation: windowed ? fullRepresentation : compactRepresentation
 
-    // Green when connected, amber while connecting, red when the kill switch blocks the internet
-    // (on, and the VPN down); the plain text colour when simply not connected.
+    // Green when connected, amber while connecting and when the kill switch blocks the internet (on,
+    // and the VPN down: the view's attention state); the plain text colour when simply not connected.
     function iconColor(state, killswitch) {
         if (state === "connected") return Kirigami.Theme.positiveTextColor;
         if (state === "connecting") return Kirigami.Theme.neutralTextColor;
-        if (killswitch === "on") return Kirigami.Theme.negativeTextColor;
+        if (killswitch === "on") return Kirigami.Theme.neutralTextColor;
         return Kirigami.Theme.textColor;
     }
     function providerName(id) {
@@ -115,7 +118,6 @@ PlasmoidItem {
             root.statusRead = true;
             root.statusError = answer.code === 0 ? "" : i18n("The VPN status could not be read.");
             root.vpnStatus = answer.code === 0 ? keyValues(answer.stdout) : {};
-            root.now = Date.now();
         });
     }
     function refreshAll() {
@@ -214,7 +216,7 @@ PlasmoidItem {
         vpn(["surfshark", "remove", profile], finished(i18n("The Surfshark location"), i18n("%1 was removed.", profile)));
     }
 
-    // --- Protection ---
+    // --- Kill switch, auto-connect, reconnect ---
     function setKillswitch(on) {
         if (!act("killswitch")) return;
         const done = finished(i18n("The kill switch"), on ? i18n("The internet is blocked whenever the VPN is not connected.")
@@ -243,13 +245,6 @@ PlasmoidItem {
         repeat: true
         running: root.viewOpen
         onTriggered: root.refreshStatus()
-    }
-    // The "Connected for" counter: only the clock moves, no command runs.
-    Timer {
-        interval: 30 * 1000
-        repeat: true
-        running: root.viewOpen && root.vpnState === "connected"
-        onTriggered: root.now = Date.now()
     }
     onExpandedChanged: if (root.expanded) refreshAll()
     Component.onCompleted: refreshStatus()  // once, for the tray icon's colour
@@ -299,17 +294,17 @@ PlasmoidItem {
             source: root.vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"
             active: parent.containsMouse
             isMask: true
-            // Green connected, amber connecting, red when the kill switch blocks the internet.
+            // Green connected, amber connecting or when the kill switch blocks the internet.
             color: root.iconColor(root.vpnState, root.vpnStatus.killswitch)
         }
     }
 
     fullRepresentation: FullView {
         store: root
-        // In its own window: an app with a sidebar. In the tray: a compact popup.
-        Layout.preferredWidth: root.windowed ? Kirigami.Units.gridUnit * 54 : Kirigami.Units.gridUnit * 22
-        Layout.preferredHeight: root.windowed ? Kirigami.Units.gridUnit * 36 : Math.max(Kirigami.Units.gridUnit * 14, implicitHeight)
+        // In its own window: an app with a rail (64) beside its 1056x680 content. In the tray: a compact popup.
+        Layout.preferredWidth: root.windowed ? 1120 : Kirigami.Units.gridUnit * 22
+        Layout.preferredHeight: root.windowed ? 680 : implicitHeight
         Layout.minimumWidth: root.windowed ? Kirigami.Units.gridUnit * 52 : Kirigami.Units.gridUnit * 18
-        Layout.minimumHeight: root.windowed ? Kirigami.Units.gridUnit * 34 : Kirigami.Units.gridUnit * 12
+        Layout.minimumHeight: root.windowed ? Kirigami.Units.gridUnit * 34 : implicitHeight
     }
 }
