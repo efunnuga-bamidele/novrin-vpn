@@ -11,8 +11,8 @@ import org.novrin.vpn.core.ServerList
 
 sealed interface ServerListResult {
     data class Ok(val locations: List<Location>, val fromCache: Boolean) : ServerListResult
-    /** No list fetched and none cached. */
-    data object Unavailable : ServerListResult
+    /** No list fetched and none cached; [error] is what failed, or null when the answer was not a list. */
+    data class Unavailable(val error: IOException?) : ServerListResult
 }
 
 /**
@@ -31,13 +31,14 @@ class ServerRepository(
         try { ServerList.parse(cacheFile.readText(Charsets.UTF_8)) } catch (_: IOException) { null }
 
     fun refresh(): ServerListResult {
-        val body = try { fetch() } catch (_: IOException) { null }
+        var error: IOException? = null
+        val body = try { fetch() } catch (e: IOException) { error = e; null }
         val fresh = body?.let { ServerList.parse(String(it, Charsets.UTF_8)) }
         if (fresh != null) {
             try { writeAtomically(cacheFile, body) } catch (_: IOException) { /* the list still works this time */ }
             return ServerListResult.Ok(fresh, fromCache = false)
         }
-        return cached()?.let { ServerListResult.Ok(it, fromCache = true) } ?: ServerListResult.Unavailable
+        return cached()?.let { ServerListResult.Ok(it, fromCache = true) } ?: ServerListResult.Unavailable(error)
     }
 
     fun load(): ServerListResult {

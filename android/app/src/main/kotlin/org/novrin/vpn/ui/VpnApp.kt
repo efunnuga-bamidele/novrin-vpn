@@ -156,7 +156,10 @@ private fun LazyListScope.locationItems(vm: VpnViewModel, status: VpnStatus, wit
             }
             OutlinedTextField(vm.query, { vm.query = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.locations_search)) }, singleLine = true)
             when {
-                vm.locations == null && vm.listUnavailable -> Text(stringResource(R.string.locations_unavailable))
+                vm.locations == null && vm.listUnavailable -> {
+                    val (text, arg) = listFailureText(vm.listError)
+                    Text(if (arg == null) stringResource(text) else stringResource(text, arg))
+                }
                 vm.locations == null -> Text(stringResource(R.string.locations_loading))
                 vm.listFromCache && vm.listUnavailable -> Text(stringResource(R.string.locations_cached))
             }

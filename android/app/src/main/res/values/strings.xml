@@ -51,7 +51,11 @@
     <string name="locations_search">Search country or city</string>
     <string name="locations_refresh">Refresh</string>
     <string name="locations_loading">Loading Surfshark locations…</string>
-    <string name="locations_unavailable">Could not load Surfshark\'s server list. Check the internet connection.</string>
+    <string name="list_failed_dns">Couldn\'t look up api.surfshark.com — is this app allowed to use the network, and is Private DNS working?</string>
+    <string name="list_failed_timeout">Surfshark\'s list didn\'t answer in time.</string>
+    <string name="list_failed_tls">The TLS connection to Surfshark failed.</string>
+    <string name="list_failed_unreadable">Surfshark\'s answer was not a server list.</string>
+    <string name="list_failed_other">Surfshark\'s list could not be loaded (%1$s).</string>
     <string name="locations_cached">Showing the saved list: the latest one could not be loaded.</string>
     <string name="locations_none_match">No location matches.</string>
     <string name="locations_need_key">Import your Surfshark file to connect.</string>
