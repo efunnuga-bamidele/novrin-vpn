@@ -232,21 +232,48 @@ process.exit(bad.length ? 1 : 0);
 JS
 result "providers: \"In use\" follows last_provider (both Ready, last Surfshark: Surfshark)" $?
 
-# Tray icon colours, evaluated: positive connected, neutral connecting, negative when the kill
-# switch is on and the VPN down, the plain text colour when simply disconnected.
+# Locations marks the live server while connected or connecting on the provider shown (Surfshark:
+# status server, the profile; NordVPN: status country against the list's name), else the place
+# chosen here; never profiles[0] or Fastest by default. Fastest is hidden while searching.
+node - "${UI}/FullView.qml" <<'JS'
+const src = require("fs").readFileSync(process.argv[2], "utf8");
+const body = src.match(/function isMarked\(name\) \{[\s\S]*?\n    \}/)[0];
+const place = n => n.replace(/_/g, " ");
+const mk = (c, g, st, chosen, loc) => new Function("connected", "connecting", "st", "chosen", "store", "place", body + "; return isMarked;")(c, g, st, chosen, { location: loc }, place);
+const bad = [];
+const ss = { state: "connected", provider: "surfshark", server: "Germany – Berlin", country: "Germany" };
+const nv = { state: "connected", provider: "nordvpn", server: "de1234.nordvpn.com", country: "United Kingdom" };
+const cases = [
+    [mk(true, false, ss, "surfshark", ""), "Germany – Berlin", true], [mk(true, false, ss, "surfshark", ""), "Australia – Sydney", false],
+    [mk(true, false, ss, "surfshark", "uk-lon"), "uk-lon", false], [mk(false, true, ss, "surfshark", ""), "Germany – Berlin", true],
+    [mk(true, false, nv, "nordvpn", ""), "United_Kingdom", true], [mk(true, false, nv, "nordvpn", ""), "", false],
+    [mk(true, false, nv, "nordvpn", "Germany"), "Germany", false],
+    [mk(true, false, ss, "nordvpn", "Germany"), "Germany", true],   // connected elsewhere: the choice here
+    [mk(false, false, {}, "surfshark", ""), "Australia – Sydney", false], [mk(false, false, {}, "nordvpn", ""), "", false],
+    [mk(false, false, {}, "nordvpn", "Spain"), "Spain", true]];
+cases.forEach(([f, n, want], i) => { if (f(n) !== want) bad.push(`case ${i} (${n || "Fastest"}): ${f(n)}, want ${want}`); });
+if (!src.includes("readonly property bool current: view.isMarked(modelData)")) bad.push("rows do not use isMarked");
+if (!src.includes('view.chosen === "nordvpn" && q === "" ? [""].concat(hits) : hits')) bad.push("Fastest shown while searching");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "locations: the live server is marked while connected, else the choice here; no default mark; no Fastest while searching" $?
+
+# Tray icon colours, evaluated: positive connected, neutral connecting and when the kill switch is
+# on and the VPN down (amber, as the view's attention state), the plain text colour when simply disconnected.
 node - "${UI}/main.qml" <<'JS'
 const src = require("fs").readFileSync(process.argv[2], "utf8");
 const body = src.match(/function iconColor\(state, killswitch\) \{[\s\S]*?\n    \}/)[0];
 const Kirigami = { Theme: { textColor: "text", positiveTextColor: "positive", neutralTextColor: "neutral", negativeTextColor: "negative" } };
 const iconColor = new Function("Kirigami", body + "; return iconColor;")(Kirigami);
 const want = [["connected", "off", "positive"], ["connected", "on", "positive"], ["connecting", "off", "neutral"],
-              ["connecting", "on", "neutral"], ["disconnected", "off", "text"], ["disconnected", "on", "negative"],
+              ["connecting", "on", "neutral"], ["disconnected", "off", "text"], ["disconnected", "on", "neutral"],
               ["disconnected", undefined, "text"]];
 const bad = want.filter(([s, k, c]) => iconColor(s, k) !== c);
 bad.forEach(([s, k, c]) => console.log(`    ${s}/${k}: ${iconColor(s, k)}, want ${c}`));
 process.exit(bad.length ? 1 : 0);
 JS
-result "icon tint: positive connected, neutral connecting, negative blocked by the kill switch, plain off" $?
+result "icon tint: positive connected, neutral connecting and blocked by the kill switch, plain off" $?
 grep -q 'isMask: true' "${UI}/main.qml" && grep -q 'color: root.iconColor(root.vpnState, root.vpnStatus.killswitch)' "${UI}/main.qml" \
     && grep -q 'source: root.vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"' "${UI}/main.qml" \
     && grep -q 'readonly property bool blocked: vpnState === "disconnected" && vpnStatus.killswitch === "on"' "${UI}/main.qml"
@@ -289,16 +316,15 @@ PY
 result "confirmations: private-key delete prompt after import, and remove, run only from their dialogs" $?
 
 # Polling: status every 5 s while open and connecting, otherwise every 30 s while open; a full
-# read when it opens; one status read at load; the counter's clock timer runs no command.
+# read when it opens; one status read at load; no other timer (the counter's clock is FullView's).
 python3 - "${UI}/main.qml" <<'PY'
 import re, sys
 src = open(sys.argv[1], encoding="utf-8").read()
 timers = re.findall(r"Timer \{(.*?)\n    \}", src, re.S)
 poll = [t for t in timers if "refresh" in t]
-ok = (len(timers) == 2 and len(poll) == 1
+ok = (len(timers) == 1 and len(poll) == 1
       and 'interval: root.vpnState === "connecting" ? 5 * 1000 : 30 * 1000' in poll[0]
       and "running: root.viewOpen" in poll[0]
-      and all("vpn(" not in t and "refresh" not in t and "running: root.viewOpen &&" in t for t in timers if t is not poll[0])
       and "readonly property bool viewOpen: expanded || windowed" in src
       and "onExpandedChanged: if (root.expanded) refreshAll()" in src
       and "Component.onCompleted: refreshStatus()" in src)

@@ -30,7 +30,6 @@ PlasmoidItem {
     property bool messageOk: true
     property var pending: ({})         // source name -> function(answer)
     property int runs: 0
-    property double now: Date.now()
 
     readonly property bool windowed: Plasmoid.formFactor === PlasmaCore.Types.Planar || Plasmoid.formFactor === PlasmaCore.Types.Application
     readonly property bool viewOpen: expanded || windowed
@@ -68,12 +67,12 @@ PlasmoidItem {
     switchHeight: Kirigami.Units.gridUnit * 20
     preferredRepresentation: windowed ? fullRepresentation : compactRepresentation
 
-    // Green when connected, amber while connecting, red when the kill switch blocks the internet
-    // (on, and the VPN down); the plain text colour when simply not connected.
+    // Green when connected, amber while connecting and when the kill switch blocks the internet (on,
+    // and the VPN down: the view's attention state); the plain text colour when simply not connected.
     function iconColor(state, killswitch) {
         if (state === "connected") return Kirigami.Theme.positiveTextColor;
         if (state === "connecting") return Kirigami.Theme.neutralTextColor;
-        if (killswitch === "on") return Kirigami.Theme.negativeTextColor;
+        if (killswitch === "on") return Kirigami.Theme.neutralTextColor;
         return Kirigami.Theme.textColor;
     }
     function providerName(id) {
@@ -119,7 +118,6 @@ PlasmoidItem {
             root.statusRead = true;
             root.statusError = answer.code === 0 ? "" : i18n("The VPN status could not be read.");
             root.vpnStatus = answer.code === 0 ? keyValues(answer.stdout) : {};
-            root.now = Date.now();
         });
     }
     function refreshAll() {
@@ -248,13 +246,6 @@ PlasmoidItem {
         running: root.viewOpen
         onTriggered: root.refreshStatus()
     }
-    // The "Connected for" counter: only the clock moves, no command runs.
-    Timer {
-        interval: 30 * 1000
-        repeat: true
-        running: root.viewOpen && root.vpnState === "connected"
-        onTriggered: root.now = Date.now()
-    }
     onExpandedChanged: if (root.expanded) refreshAll()
     Component.onCompleted: refreshStatus()  // once, for the tray icon's colour
 
@@ -303,7 +294,7 @@ PlasmoidItem {
             source: root.vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"
             active: parent.containsMouse
             isMask: true
-            // Green connected, amber connecting, red when the kill switch blocks the internet.
+            // Green connected, amber connecting or when the kill switch blocks the internet.
             color: root.iconColor(root.vpnState, root.vpnStatus.killswitch)
         }
     }

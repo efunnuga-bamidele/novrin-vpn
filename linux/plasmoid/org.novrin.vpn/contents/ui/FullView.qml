@@ -107,6 +107,13 @@ Item {
         if (readiness === "App only") return i18n("Connect with the Surfshark app, or add a WireGuard config to connect from here.");
         return i18n("No Surfshark locations yet. Add a config in Providers.");
     }
+    // The marked row of Locations: while connected or connecting on the provider shown, the live
+    // server (Surfshark: the profile; NordVPN: the country); else the place chosen here, none by default.
+    function isMarked(name) {
+        if ((connected || connecting) && st.provider === chosen)
+            return chosen === "surfshark" ? name === st.server : name !== "" && place(name) === place(st.country || "");
+        return store.location !== "" && name === store.location;
+    }
     function toggleConnection() {
         if (store.vpnState === "disconnected") store.quickConnect();
         else store.disconnect();
@@ -678,7 +685,7 @@ Item {
                 const q = search.text.toLowerCase();
                 const names = view.chosen === "nordvpn" ? view.store.countries : view.store.profiles;
                 const hits = names.filter(c => view.place(c).toLowerCase().includes(q));
-                return view.chosen === "nordvpn" ? [""].concat(hits) : hits;
+                return view.chosen === "nordvpn" && q === "" ? [""].concat(hits) : hits;  // Fastest: no search
             }
             RowLayout {
                 id: locationsHead
@@ -719,8 +726,7 @@ Item {
                 delegate: Rectangle {
                     id: row
                     required property string modelData
-                    readonly property bool current: modelData === view.store.location
-                        || (view.chosen === "surfshark" && view.store.location === "" && modelData === view.store.profiles[0])
+                    readonly property bool current: view.isMarked(modelData)
                     width: ListView.view.width
                     height: 44
                     radius: view.tokens.radiusRow
