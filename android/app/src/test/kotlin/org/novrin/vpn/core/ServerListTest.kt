@@ -2,6 +2,7 @@ package org.novrin.vpn.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class ServerListTest {
@@ -51,6 +52,14 @@ class ServerListTest {
         assertEquals(64, one(base.replace("\"Paris\"", "\"${"é".repeat(64)}\""))?.single()?.city?.length)
         assertNull(one(base.replace("\"Paris\"", "null")))
         assertNull(one(base.replace(",\"location\":\"Paris\"", "")))
+    }
+
+    @Test
+    fun `a unicode escape takes exactly four hex digits, no sign`() {
+        assertEquals("A", Json.parse("\"\\u0041\""))
+        for (bad in listOf("\"\\u-001\"", "\"\\u+041\"", "\"\\u004\"", "\"\\u00g1\"")) {
+            assertThrows(IllegalArgumentException::class.java, { Json.parse(bad) }, bad)
+        }
     }
 
     @Test

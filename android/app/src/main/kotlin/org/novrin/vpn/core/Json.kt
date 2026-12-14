@@ -102,8 +102,10 @@ internal class Json private constructor(private val s: String) {
                         'r' -> sb.append('\r')
                         't' -> sb.append('\t')
                         'u' -> {
-                            require(i + 4 <= s.length) { "bad escape" }
-                            sb.append(s.substring(i, i + 4).toIntOrNull(16)?.toChar() ?: throw IllegalArgumentException("bad escape"))
+                            // Exactly four hex digits: toInt(16) alone would take a sign (\u-001).
+                            val hex = s.substring(i, minOf(i + 4, s.length))
+                            require(hex.length == 4 && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "bad escape" }
+                            sb.append(hex.toInt(16).toChar())
                             i += 4
                         }
                         else -> throw IllegalArgumentException("bad escape")
