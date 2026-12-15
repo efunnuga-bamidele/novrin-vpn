@@ -145,20 +145,21 @@ process.exit(bad.length ? 1 : 0);
 JS
 result "Quick Connect: the button's enabled state follows the last provider's readiness, else the shown one's" $?
 
-# The hero says "Connect to <place>" only when it fits the label's width in two lines at its font
+# The round button says "Connect to <place>" only when it fits its label (RoundAction's roundLabelWidth
+# at typeRoundLabel, bold) in two lines
 # (a hidden twin Label measures it: no character counts); else the plain "Connect".
 node - "${UI}" <<'JS'
 const fs = require("fs");
 const full = fs.readFileSync(process.argv[2] + "/FullView.qml", "utf8");
 const bad = [];
-const probe = full.match(/PC3\.Label \{\s*id: fitProbe([\s\S]*?)\n\s*\}/);
+const probe = full.match(/Text \{\s*id: fitProbe([\s\S]*?)\n\s*\}/);
 if (!probe) bad.push("no fitProbe label");
 else {
     if (!/visible: false/.test(probe[1])) bad.push("fitProbe is visible");
-    if (!/width: hero\.diameter - view\.gu/.test(probe[1])) bad.push("fitProbe is not the label's width");
-    if (!/wrapMode: Text\.Wrap/.test(probe[1]) || /maximumLineCount/.test(probe[1])) bad.push("fitProbe does not wrap freely");
+    if (!/width: view\.tokens\.roundLabelWidth/.test(probe[1])) bad.push("fitProbe is not the label's width");
+    if (!/wrapMode: Text\.WordWrap/.test(probe[1]) || /maximumLineCount/.test(probe[1])) bad.push("fitProbe does not wrap freely");
     if (!/text: view\.connectText/.test(probe[1])) bad.push("fitProbe does not measure connectText");
-    if (!/font\.pixelSize: Math\.round\(view\.gu \* 0\.78\)/.test(probe[1]) || !/font\.weight: Font\.Bold/.test(probe[1])) bad.push("fitProbe is not at the label's font");
+    if (!/font\.pixelSize: view\.tokens\.typeRoundLabel\n/.test(probe[1]) || !/font\.weight: view\.tokens\.weightBold/.test(probe[1])) bad.push("fitProbe is not at the label's font");
 }
 if (!/readonly property bool labelFits: fitProbe\.lineCount <= 2 && fitProbe\.contentWidth <= fitProbe\.width/.test(full)) bad.push("no labelFits from lineCount and contentWidth");
 if (!full.includes('readonly property string heroConnectText: hero.labelFits ? connectText : i18n("Connect")')) bad.push("no heroConnectText fallback to Connect");
@@ -169,17 +170,19 @@ process.exit(bad.length ? 1 : 0);
 JS
 result "hero button: \"Connect to <place>\" only when the fit check passes (hidden twin label), else \"Connect\"" $?
 
-# Settings: the switch "Reconnect to my last country", built as the open Wi-Fi one, runs
-# novrin-vpn reconnect-last on|off.
+# The Reconnect tile's switch "Reconnect to my last country" runs novrin-vpn reconnect-last on|off;
+# Auto-connect on open Wi-Fi is a switch on the Settings sheet.
 python3 - "${UI}" <<'PY'
 import pathlib, re, sys
 main = (pathlib.Path(sys.argv[1]) / "main.qml").read_text(encoding="utf-8")
 full = (pathlib.Path(sys.argv[1]) / "FullView.qml").read_text(encoding="utf-8")
 bad = []
-if 'CardTitle { text: i18n("Reconnect to my last country") }' not in full: bad.append("no card titled Reconnect to my last country")
-sw = re.search(r'PC3\.Switch \{\s*Accessible\.name: i18n\("Reconnect to my last country"\)(.*?)\n                            \}', full, re.S)
+tile = full.find('title: i18n("Reconnect to my last country")')
+if tile < 0: bad.append("no tile titled Reconnect to my last country")
+sw = re.search(r'Kit\.NovrinSwitch \{(?:(?!Kit\.NovrinSwitch).)*?Accessible\.name: i18n\("Reconnect to my last country"\)(.*?)\n                    \}', full, re.S)
 if not sw: bad.append("no switch named Reconnect to my last country")
 else:
+    if not (0 <= tile < sw.start() and full.find("Kit.GlassTile {", tile, sw.start()) < 0): bad.append("the switch is not on the Reconnect tile")
     for want in ('checked: view.st.reconnect_last === "on"', "enabled: !view.busy", "const want = checked;",
                  'checked = Qt.binding(() => view.st.reconnect_last === "on");', "view.store.setReconnectLast(want);"):
         if want not in sw.group(1): bad.append("switch: missing " + want)
@@ -189,29 +192,88 @@ else:
     for want in ('if (!act("reconnect-last")) return;', "finished(", 'if (on) vpn(["reconnect-last", "on"], done);',
                  'else vpn(["reconnect-last", "off"], done);'):
         if want not in f.group(1): bad.append("setReconnectLast: missing " + want)
-# It sits with the other settings switches, after open Wi-Fi.
-i, j = full.find('i18n("Auto-connect on open Wi-Fi") }'), full.find('i18n("Reconnect to my last country") }')
-if not (0 <= i < j) or full.find("// --- Settings") > i: bad.append("not on the Settings page after open Wi-Fi")
+i, j = full.find("// --- Settings"), full.find('title: i18n("Auto-connect on open Wi-Fi")')
+if not (0 <= i < j) or 'Accessible.name: i18n("Auto-connect on open Wi-Fi")' not in full[j:] or "view.store.setAutoconnect(want);" not in full[j:]:
+    bad.append("Auto-connect on open Wi-Fi is not a switch on the Settings sheet")
 for b in bad: print("   ", b)
 sys.exit(0 if not bad else 1)
 PY
-result "settings: Reconnect to my last country switch runs reconnect-last on|off" $?
+result "settings: the Reconnect tile's switch runs reconnect-last on|off; Auto-connect on the Settings sheet" $?
 
-# Tray icon colours, evaluated: positive connected, neutral connecting, negative when the kill
-# switch is on and the VPN down, the plain text colour when simply disconnected.
+# The provider shown (Locations, Providers' "In use") follows last_provider when nothing is chosen
+# here and nothing is connected, before the readiness guess: both Ready, last Surfshark -> Surfshark.
+node - "${UI}" <<'JS'
+const fs = require("fs");
+const main = fs.readFileSync(process.argv[2] + "/main.qml", "utf8");
+const full = fs.readFileSync(process.argv[2] + "/FullView.qml", "utf8");
+const bad = [];
+const m = main.match(/readonly property string shownProvider: ([\s\S]*?)\n    \/\//);
+if (!m) bad.push("no shownProvider");
+else {
+    const shown = new Function("provider", "vpnStatus", "providers", "profiles", "return " + m[1]);
+    const both = { nordvpn: "Ready", surfshark: "Ready" };
+    [["", { provider: "none", last_provider: "surfshark" }, both, "surfshark"],
+     ["", { provider: "none", last_provider: "nordvpn" }, both, "nordvpn"],
+     ["", { provider: "nordvpn", last_provider: "surfshark" }, both, "nordvpn"],      // connected: the active one
+     ["nordvpn", { provider: "none", last_provider: "surfshark" }, both, "nordvpn"],  // chosen here
+     ["", { provider: "none", last_provider: "" }, { nordvpn: "Sign in needed", surfshark: "Ready" }, "surfshark"],
+     ["", {}, both, "nordvpn"],
+     // The last one only when it is ready: NordVPN not signed in, Surfshark with configs -> Surfshark;
+     // Surfshark last without a config -> the readiness guess.
+     ["", { provider: "none", last_provider: "nordvpn" }, { nordvpn: "Sign in needed", surfshark: "Ready" }, "surfshark"],
+     ["", { provider: "none", last_provider: "surfshark" }, both, "nordvpn", []]]
+        .forEach(([p, st, pr, want, prof = ["uk-lon"]]) => { const got = shown(p, st, pr, prof); if (got !== want) bad.push(`shownProvider("${p}", ${JSON.stringify(st)}) is ${got}, want ${want}`); });
+}
+if (!full.includes('text: view.chosen === "nordvpn" ? i18n("In use") : i18n("Use NordVPN")')
+    || !full.includes('text: view.chosen === "surfshark" ? i18n("In use") : i18n("Use Surfshark")')
+    || !full.includes("readonly property string chosen: store.shownProvider")) bad.push("In use does not follow the shown provider");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "providers: \"In use\" follows last_provider (both Ready, last Surfshark: Surfshark)" $?
+
+# Locations marks the live server while connected or connecting on the provider shown (Surfshark:
+# status server, the profile; NordVPN: status country against the list's name), else the place
+# chosen here; never profiles[0] or Fastest by default. Fastest is hidden while searching.
+node - "${UI}/FullView.qml" <<'JS'
+const src = require("fs").readFileSync(process.argv[2], "utf8");
+const body = src.match(/function isMarked\(name\) \{[\s\S]*?\n    \}/)[0];
+const place = n => n.replace(/_/g, " ");
+const mk = (c, g, st, chosen, loc) => new Function("connected", "connecting", "st", "chosen", "store", "place", body + "; return isMarked;")(c, g, st, chosen, { location: loc }, place);
+const bad = [];
+const ss = { state: "connected", provider: "surfshark", server: "Germany – Berlin", country: "Germany" };
+const nv = { state: "connected", provider: "nordvpn", server: "de1234.nordvpn.com", country: "United Kingdom" };
+const cases = [
+    [mk(true, false, ss, "surfshark", ""), "Germany – Berlin", true], [mk(true, false, ss, "surfshark", ""), "Australia – Sydney", false],
+    [mk(true, false, ss, "surfshark", "uk-lon"), "uk-lon", false], [mk(false, true, ss, "surfshark", ""), "Germany – Berlin", true],
+    [mk(true, false, nv, "nordvpn", ""), "United_Kingdom", true], [mk(true, false, nv, "nordvpn", ""), "", false],
+    [mk(true, false, nv, "nordvpn", "Germany"), "Germany", false],
+    [mk(true, false, ss, "nordvpn", "Germany"), "Germany", true],   // connected elsewhere: the choice here
+    [mk(false, false, {}, "surfshark", ""), "Australia – Sydney", false], [mk(false, false, {}, "nordvpn", ""), "", false],
+    [mk(false, false, {}, "nordvpn", "Spain"), "Spain", true]];
+cases.forEach(([f, n, want], i) => { if (f(n) !== want) bad.push(`case ${i} (${n || "Fastest"}): ${f(n)}, want ${want}`); });
+if (!src.includes("readonly property bool current: view.isMarked(modelData)")) bad.push("rows do not use isMarked");
+if (!src.includes('view.chosen === "nordvpn" && q === "" ? [""].concat(hits) : hits')) bad.push("Fastest shown while searching");
+bad.forEach(b => console.log("    " + b));
+process.exit(bad.length ? 1 : 0);
+JS
+result "locations: the live server is marked while connected, else the choice here; no default mark; no Fastest while searching" $?
+
+# Tray icon colours, evaluated: positive connected, neutral connecting and when the kill switch is
+# on and the VPN down (amber, as the view's attention state), the plain text colour when simply disconnected.
 node - "${UI}/main.qml" <<'JS'
 const src = require("fs").readFileSync(process.argv[2], "utf8");
 const body = src.match(/function iconColor\(state, killswitch\) \{[\s\S]*?\n    \}/)[0];
 const Kirigami = { Theme: { textColor: "text", positiveTextColor: "positive", neutralTextColor: "neutral", negativeTextColor: "negative" } };
 const iconColor = new Function("Kirigami", body + "; return iconColor;")(Kirigami);
 const want = [["connected", "off", "positive"], ["connected", "on", "positive"], ["connecting", "off", "neutral"],
-              ["connecting", "on", "neutral"], ["disconnected", "off", "text"], ["disconnected", "on", "negative"],
+              ["connecting", "on", "neutral"], ["disconnected", "off", "text"], ["disconnected", "on", "neutral"],
               ["disconnected", undefined, "text"]];
 const bad = want.filter(([s, k, c]) => iconColor(s, k) !== c);
 bad.forEach(([s, k, c]) => console.log(`    ${s}/${k}: ${iconColor(s, k)}, want ${c}`));
 process.exit(bad.length ? 1 : 0);
 JS
-result "icon tint: positive connected, neutral connecting, negative blocked by the kill switch, plain off" $?
+result "icon tint: positive connected, neutral connecting and blocked by the kill switch, plain off" $?
 grep -q 'isMask: true' "${UI}/main.qml" && grep -q 'color: root.iconColor(root.vpnState, root.vpnStatus.killswitch)' "${UI}/main.qml" \
     && grep -q 'source: root.vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"' "${UI}/main.qml" \
     && grep -q 'readonly property bool blocked: vpnState === "disconnected" && vpnStatus.killswitch === "on"' "${UI}/main.qml"
@@ -254,16 +316,15 @@ PY
 result "confirmations: private-key delete prompt after import, and remove, run only from their dialogs" $?
 
 # Polling: status every 5 s while open and connecting, otherwise every 30 s while open; a full
-# read when it opens; one status read at load; the counter's clock timer runs no command.
+# read when it opens; one status read at load; no other timer (the counter's clock is FullView's).
 python3 - "${UI}/main.qml" <<'PY'
 import re, sys
 src = open(sys.argv[1], encoding="utf-8").read()
 timers = re.findall(r"Timer \{(.*?)\n    \}", src, re.S)
 poll = [t for t in timers if "refresh" in t]
-ok = (len(timers) == 2 and len(poll) == 1
+ok = (len(timers) == 1 and len(poll) == 1
       and 'interval: root.vpnState === "connecting" ? 5 * 1000 : 30 * 1000' in poll[0]
       and "running: root.viewOpen" in poll[0]
-      and all("vpn(" not in t and "refresh" not in t and "running: root.viewOpen &&" in t for t in timers if t is not poll[0])
       and "readonly property bool viewOpen: expanded || windowed" in src
       and "onExpandedChanged: if (root.expanded) refreshAll()" in src
       and "Component.onCompleted: refreshStatus()" in src)
@@ -286,20 +347,23 @@ result "status: every value main.qml stores is a declared property" $?
 python3 - "${UI}/FullView.qml" <<'PY'
 import sys
 src = open(sys.argv[1], encoding="utf-8").read()
-need = ['i18n("Kill switch")', 'i18n("Blocks the internet if the VPN drops")', 'i18n("Auto-connect on open Wi-Fi")',
+need = ['i18n("Kill switch")', 'i18n("Blocks the internet if the tunnel drops")', 'i18n("Auto-connect on open Wi-Fi")',
         'i18n("Open NordVPN")', 'view.readiness === "Sign in needed"', 'i18n("Add Surfshark config…")',
         'view.readiness === "Add a config"', 'i18n("Open Surfshark app")', 'i18n("Fastest")',
         'i18n("Get a config from your Surfshark account → Manual setup → WireGuard")',
         'https://my.surfshark.com/vpn/manual-setup/main', 'Qt.openUrlExternally(link)',
         'nameFilters: [i18n("WireGuard configs (*.conf)")]', 'i18n("Search countries")',
-        'i18n("Disconnect")', 'i18n("Connect")', 'i18np("Connected for %1 min"', 'text: "NordVPN"', 'text: "Surfshark"']
+        'i18n("Disconnect")', 'i18n("Connect")', 'i18n("%1 · connected for %2"', 'text: "NordVPN"', 'text: "Surfshark"']
 missing = [n for n in need if n not in src]
 for m in missing: print("    missing", m)
 sys.exit(0 if not missing else 1)
 PY
 result "wording and controls: kill switch, auto-connect, provider actions, Surfshark how-to, *.conf, Fastest" $?
-! grep -nE '#[0-9a-fA-F]{3,8}\b|Qt\.(rgba?|hsla?|hsva?)\(|color:\s*"' "${UI}"/*.qml "${UI}"/kit/*.qml
-result "colours: no hard-coded colour literals (the view and its kit)" $?
+# The Novrin look's fixed palette lives in one place, the kit's design tokens (kit/Tokens.qml).
+palette_free=("${UI}"/*.qml)
+for f in "${UI}"/kit/*.qml; do [[ "${f}" == */Tokens.qml ]] || palette_free+=("${f}"); done
+! grep -nE '#[0-9a-fA-F]{3,8}\b|Qt\.(rgba?|hsla?|hsva?)\(|color:\s*"' "${palette_free[@]}"
+result "colours: no hard-coded colour literals (the view and its kit) outside the kit's Tokens.qml" $?
 
 # The app kit (a copy of Shield's, compared with it in the OS repository) is imported by FullView.
 grep -qx 'import "kit" as Kit' "${UI}/FullView.qml"
@@ -394,6 +458,148 @@ result "R21: main.qml leaves the window title at the plasmoid's name, which the 
 # R22: an injected-parameter-style bare `expanded` in a handler logs "Parameter "expanded" is not declared".
 ! grep -qE 'on[A-Za-z]+Changed: *(\{ *)?if \(expanded\)' "${PLASMOID}/contents/ui/main.qml"
 result "R22: onExpandedChanged reads root.expanded, not a bare expanded" $?
+
+# Packaging: the spec's %files lists every file of the widget's tree (rpmbuild stops on an
+# installed but unpackaged file, or on a listed one missing), each of its directories, and the
+# same widget files as packaging/files-expected.txt.
+python3 - "${PLASMOID}" "${HERE}/../packaging/novrin-vpn.spec" "${HERE}/../packaging/files-expected.txt" <<'PY'
+import os, pathlib, subprocess, sys
+root, spec, expected = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+PRE = "/usr/share/plasma/plasmoids/org.novrin.vpn"
+lines = open(spec, encoding="utf-8").read().split("\n%files", 1)[1].split("\n%changelog", 1)[0].splitlines()
+listed = {l.split("%{plasmoiddir}", 1)[1] for l in lines if l.startswith("%{plasmoiddir}")}
+dirs = {l.split("%{plasmoiddir}", 1)[1] for l in lines if l.startswith("%dir %{plasmoiddir}")}
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--", "."], capture_output=True, text=True, env=env).stdout.split()
+tree = {"/" + f for f in tracked}
+want_dirs = {""}
+for f in tree:
+    for p in pathlib.PurePosixPath(f).parents:
+        if str(p) != "/": want_dirs.add(str(p))
+exp = {l.split()[1][len(PRE):] for l in open(expected, encoding="utf-8") if l.split()[1].startswith(PRE + "/")}
+bad = [f"not in %files: {f}" for f in sorted(tree - listed)] + [f"in %files, not in the tree: {f}" for f in sorted(listed - tree)]
+bad += [f"no %dir for {d or '/'}" for d in sorted(want_dirs - dirs)] + [f"%dir not in the tree: {d}" for d in sorted(dirs - want_dirs)]
+bad += [f"files-expected.txt and %files differ: {f}" for f in sorted(exp ^ listed)]
+if not tree: bad.append("no tracked files found")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "packaging: the spec's %files matches the widget's tree and files-expected.txt (files and directories)" $?
+
+# Keyboard: every control the pointer can use in the window is reachable by Tab (a focusable control,
+# or activeFocusOnTab), works with Enter and Space, gives assistive technology a name and a role and
+# draws the focus ring; the switch draws it too; Escape closes an open sheet.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+ui = pathlib.Path(sys.argv[1])
+full = (ui / "FullView.qml").read_text(encoding="utf-8")
+tile = (ui / "kit" / "GlassTile.qml").read_text(encoding="utf-8")
+switch = (ui / "kit" / "NovrinSwitch.qml").read_text(encoding="utf-8")
+
+def objects(src):  # (type, text) of every QML object block, outermost first
+    out = []
+    for m in re.finditer(r"((?:\w+\.)?[A-Z]\w*)\s*\{", src):
+        depth = 0
+        for k in range(m.end() - 1, len(src)):
+            if src[k] == "{": depth += 1
+            elif src[k] == "}":
+                depth -= 1
+                if depth == 0: out.append((m.group(1), src[m.start():k + 1])); break
+    return out
+def resolve(src, kind, text):  # a use of an inline component, with the component's own definition
+    comp = re.search(r"component " + re.escape(kind) + r":\s*", src)
+    if not comp: return kind, text
+    base, body = next(o for o in objects(src[comp.end():]))
+    return base, body + "\n" + text
+def smallest(src, needle, within=None):
+    scope = within if within is not None else src
+    hits = [o for o in objects(scope) if needle in o[1]]
+    return resolve(src, *min(hits, key=lambda o: len(o[1]))) if hits else ("", "")
+def delegate(src, owner_needle):
+    owner = smallest(src, owner_needle)[1]
+    m = re.search(r"delegate:\s*", owner)
+    if not m: return "", ""
+    return resolve(src, *objects(owner[m.end():])[0])
+def component(src, name):
+    m = re.search(r"component " + name + r":\s*", src)
+    return objects(src[m.end():])[0][1] if m else ""
+
+CONTROLS = ("T.AbstractButton", "T.ItemDelegate", "T.Button", "T.Switch")
+def check(label, kind, text):
+    bad = []
+    control = kind in CONTROLS
+    if not text: return [f"{label}: not found"]
+    if not control and not re.search(r"\bactiveFocusOnTab:\s*(true|\w+\.interactive)\b", text): bad.append(f"{label}: not reachable by Tab")
+    if "Accessible.name:" not in text or "Accessible.role:" not in text: bad.append(f"{label}: no Accessible.name and role")
+    if not re.search(r"Key_Return|onReturnPressed", text) or not re.search(r"Key_Enter|onEnterPressed", text): bad.append(f"{label}: Enter does not activate it")
+    if not control and "Key_Space" not in text: bad.append(f"{label}: Space does not activate it")
+    if "focusRing" not in text or not re.search(r"\b(visualFocus|activeFocus)\b", text): bad.append(f"{label}: no focus ring")
+    return bad
+
+bad = []
+bad += check("rail items", *delegate(full, 'i18n("Home")'))
+bad += check("rail Refresh", *smallest(full, 'i18n("Refresh")'))
+bad += check("interactive tiles", "Item", tile)
+bad += check("location rows", *delegate(full, "model: locationsSheet.shown"))
+bad += check("sheet close", *smallest(full, 'i18n("Close")', component(full, "Sheet")))
+bad += check("message close", *smallest(full, 'i18n("Close")', component(full, "Message")))
+if "focusRing" not in switch or not re.search(r"\b(visualFocus|activeFocus)\b", switch): bad.append("switch: no focus ring")
+if not re.search(r'Shortcut \{[^}]*sequences?: [^\n]*(Escape|StandardKey\.Cancel)[^}]*onActivated: view\.page = 0', full, re.S):
+    bad.append("Escape does not close an open sheet")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "keyboard: rail, Refresh, tiles, location rows and both close buttons take Tab, Enter and Space, are named, show the ring; Escape closes a sheet" $?
+
+# Refresh: a rail button reads everything again (a NordVPN sign-in done in its app shows up); so does
+# the window each time it is shown again.
+python3 - "${UI}/FullView.qml" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+ok = (re.search(r'RailButton \{[^}]*text: i18n\("Refresh"\)[^}]*icon\.name: "view-refresh"[^}]*onClicked: view\.store\.refreshAll\(\)', src, re.S) is not None
+      and re.search(r"onLiveChanged: if \(view\.live && view\.store\.windowed\) view\.store\.refreshAll\(\)", src) is not None)
+sys.exit(0 if ok else 1)
+PY
+result "refresh: a Refresh rail button (view-refresh) calls refreshAll(); the window reads again when shown" $?
+
+# Idle: every endless animation of the kit and the view's 1 s clock run only while the window is
+# shown (live: visible, not minimised); the view passes live to each kit piece that animates.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+ui = pathlib.Path(sys.argv[1])
+full = (ui / "FullView.qml").read_text(encoding="utf-8")
+bad = []
+for f in sorted((ui / "kit").glob("*.qml")):
+    src = f.read_text(encoding="utf-8")
+    for m in re.finditer(r"running: ([^\n]*)\n\s*loops: Animation\.Infinite", src):
+        if not re.search(r"\b\w+\.live &&", m.group(1)): bad.append(f"{f.name}: runs while not live: {m.group(1)}")
+    if "Animation.Infinite" in src and "property bool live: true" not in src: bad.append(f"{f.name}: no live property")
+if not re.search(r"readonly property bool live: view\.visible && [^\n]*Window\.window[^\n]*Window\.Minimized", full): bad.append("FullView: no live")
+if not re.search(r"Timer \{[^}]*running: view\.live && view\.connected", full, re.S): bad.append("FullView: the clock runs while not live")
+for kind in ("NovrinBackdrop", "HeroCard", "RoundAction"):
+    for m in re.finditer(r"Kit\." + kind + r" \{", full):
+        if "live: view.live" not in full[m.end():m.end() + 400].split("\n        }")[0] and "live: view.live" not in full[m.start():m.start() + 200]:
+            bad.append(f"FullView: a {kind} without live")
+for m in re.finditer(r"Kit\.StatusDot \{([^}]*)\}", full):
+    if "pulse:" in m.group(1) and "live: view.live" not in m.group(1): bad.append("FullView: a pulsing StatusDot without live")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "idle: endless animations and the clock run only while the window is shown" $?
+
+# Wording: no promise the app cannot keep, anywhere in its QML (comments included): whole words,
+# any case.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+BANNED = re.compile(r"(?<![\w-])(protected|protection|secure|safe|anonymous|untraceable|military-grade|not\s+private)(?![\w-])", re.I)
+bad = []
+for f in sorted(pathlib.Path(sys.argv[1]).rglob("*.qml")):
+    for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+        for m in BANNED.finditer(line): bad.append(f"{f.name}:{n}: {m.group(0)}")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "wording: no protected, protection, secure, safe, anonymous, untraceable, military-grade or \"not private\" in the QML" $?
 
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]

@@ -70,6 +70,15 @@ class ServerListTest {
     }
 
     @Test
+    fun `Surfshark's live list (saved 2026-12-14) gives the desktop's 142 locations`() {
+        val body = ServerListTest::class.java.getResource("/surfshark-live.json")?.readText() ?: error("surfshark-live.json fixture missing")
+        val live = ServerList.parse(body) ?: error("the live list did not parse")
+        assertEquals(142, live.size)
+        assertEquals("Albania – Tirana", live.first().name)
+        assertEquals("al-tia.prod.surfshark.com", live.first().host)
+    }
+
+    @Test
     fun `search ignores case and accents, over country, city and code`() {
         fun names(q: String) = ServerList.search(all, q).map { it.name }
         assertEquals(all, ServerList.search(all, "  "))

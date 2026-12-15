@@ -2,6 +2,7 @@ package org.novrin.vpn
 
 import android.content.Context
 import android.net.VpnService
+import android.os.SystemClock
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +11,7 @@ import org.novrin.vpn.data.AndroidKeystoreKey
 import org.novrin.vpn.data.KeyVault
 import org.novrin.vpn.data.LastLocationStore
 import org.novrin.vpn.data.ServerRepository
+import org.novrin.vpn.ui.connectedAtAfter
 
 /** The app's stores, one place for their files. All of them do blocking I/O: call off the main thread. */
 object Stores {
@@ -25,8 +27,12 @@ object Stores {
 object VpnState {
     private val state = MutableStateFlow<VpnStatus>(VpnStatus.Down)
     val status: StateFlow<VpnStatus> = state
+    private val since = MutableStateFlow<Long?>(null)
+    /** When the tunnel came up (SystemClock.elapsedRealtime), while connected: the app's "connected for". */
+    val connectedAt: StateFlow<Long?> = since
 
     fun set(context: Context, status: VpnStatus) {
+        since.value = connectedAtAfter(state.value, status, since.value, SystemClock.elapsedRealtime())
         state.value = status
         org.novrin.vpn.vpn.QuickTileService.refresh(context)
     }

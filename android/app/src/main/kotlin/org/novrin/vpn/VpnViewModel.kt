@@ -34,6 +34,9 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var listUnavailable by mutableStateOf(false)
         private set
+    /** What failed the last time the list could not be loaded (null: the answer was not a list). */
+    var listError by mutableStateOf<IOException?>(null)
+        private set
     var refreshing by mutableStateOf(false)
         private set
     var hasKey by mutableStateOf(false)
@@ -68,7 +71,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         try {
             when (val r = withContext(Dispatchers.IO) { how(Stores.servers(ctx)) }) {
                 is ServerListResult.Ok -> { locations = r.locations; listFromCache = r.fromCache; listUnavailable = false }
-                ServerListResult.Unavailable -> listUnavailable = true
+                is ServerListResult.Unavailable -> { listUnavailable = true; listError = r.error }
             }
         } finally {
             refreshing = false

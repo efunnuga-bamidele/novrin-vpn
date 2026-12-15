@@ -38,8 +38,10 @@ class ServerRepositoryTest {
     }
 
     @Test
-    fun `with no cache a failed fetch is unavailable`() {
-        assertEquals(ServerListResult.Unavailable, repo { throw IOException("offline") }.refresh())
+    fun `with no cache a failed fetch is unavailable, and keeps what failed`() {
+        val offline = java.net.UnknownHostException("api.surfshark.com")
+        assertEquals(ServerListResult.Unavailable(offline), repo { throw offline }.refresh())
+        assertEquals(ServerListResult.Unavailable(null), repo { "[]".toByteArray() }.refresh())
     }
 
     @Test
