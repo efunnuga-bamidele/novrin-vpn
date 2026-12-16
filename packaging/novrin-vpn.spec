@@ -94,9 +94,11 @@ fi
 %{_datadir}/icons/hicolor/256x256/apps/org.novrin.vpn.png
 %dir %{plasmoiddir}
 %dir %{plasmoiddir}/contents
+%dir %{plasmoiddir}/contents/config
 %dir %{plasmoiddir}/contents/images
 %dir %{plasmoiddir}/contents/ui
 %dir %{plasmoiddir}/contents/ui/kit
+%{plasmoiddir}/contents/config/main.xml
 %{plasmoiddir}/contents/images/emblem-key.svg
 %{plasmoiddir}/contents/images/emblem-kill-switch.svg
 %{plasmoiddir}/contents/images/emblem-location.svg
@@ -107,6 +109,7 @@ fi
 %{plasmoiddir}/contents/images/globe.svg
 %{plasmoiddir}/contents/ui/FullView.qml
 %{plasmoiddir}/contents/ui/kit/Fill.qml
+%{plasmoiddir}/contents/ui/kit/GlobeEmblem.qml
 %{plasmoiddir}/contents/ui/kit/GlassTile.qml
 %{plasmoiddir}/contents/ui/kit/HeroCard.qml
 %{plasmoiddir}/contents/ui/kit/NovrinBackdrop.qml
