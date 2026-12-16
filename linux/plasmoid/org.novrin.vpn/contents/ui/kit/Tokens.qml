@@ -23,28 +23,28 @@ QtObject {
     readonly property var styleNames: ["novrin", "violet", "emerald", "ember"]
     readonly property var styles: ({
         novrin: {
-            backdrop: ["#131b4a", "#0e1330", "#0a0e25"], glowTopLeft: "#8c3554d1", glowBottomRight: "#4214b8a6",
+            backdrop: ["#131b4a", "#0e1330", "#0a0e25"], glowTopLeft: "#753554d1", glowBottomRight: "#4214b8a6",
             accent: ["#4a6cf0", "#3554d1", "#14a89a"], glow: "#bf3554d1", selectedFill: "#733554d1",
             emblem: ["#a8dcff", "#3554d1", "#0f8a86"],
             heroOff: ["#1b2358", "#10163a"], heroOffGlow: "#4d3554d1",
             heroConnecting: ["#3554d1", "#141c55"], heroConnectingGlow: "#6b7dd3fc"
         },
         violet: {
-            backdrop: ["#26124a", "#180d33", "#100a26"], glowTopLeft: "#807c3aed", glowBottomRight: "#3ddb2777",
+            backdrop: ["#26124a", "#180d33", "#100a26"], glowTopLeft: "#667c3aed", glowBottomRight: "#3ddb2777",
             accent: ["#9d6bff", "#7c3aed", "#c026d3"], glow: "#bf7c3aed", selectedFill: "#737c3aed",
             emblem: ["#e9d5ff", "#8b5cf6", "#4a1772"],
             heroOff: ["#2e1a5c", "#180f3a"], heroOffGlow: "#4d7c3aed",
             heroConnecting: ["#6d28d9", "#2a1060"], heroConnectingGlow: "#6bf0abfc"
         },
         emerald: {
-            backdrop: ["#08302b", "#062420", "#041815"], glowTopLeft: "#47059669", glowBottomRight: "#420d9488",
+            backdrop: ["#08302b", "#062420", "#041815"], glowTopLeft: "#2e059669", glowBottomRight: "#420d9488",
             accent: ["#34d399", "#059669", "#0f766e"], glow: "#bf10b981", selectedFill: "#73059669",
             emblem: ["#a7f3d0", "#10b981", "#064e3b"],
             heroOff: ["#0f3d36", "#082420"], heroOffGlow: "#4d10b981",
             heroConnecting: ["#047857", "#06302a"], heroConnectingGlow: "#4d34d399"
         },
         ember: {
-            backdrop: ["#3a1a10", "#26110b", "#1a0c08"], glowTopLeft: "#66ea580c", glowBottomRight: "#38f59e0b",
+            backdrop: ["#3a1a10", "#26110b", "#1a0c08"], glowTopLeft: "#3dea580c", glowBottomRight: "#38f59e0b",
             accent: ["#fb923c", "#ea580c", "#d97706"], glow: "#bfea580c", selectedFill: "#73c2410c",
             emblem: ["#fed7aa", "#f97316", "#7c2d12"],
             heroOff: ["#45200f", "#26110b"], heroOffGlow: "#4dea580c",
