@@ -123,7 +123,7 @@ else {
     const i18n = (s, ...a) => a.reduce((t, v, i) => t.replace("%" + (i + 1), v), s);
     const f = new Function("i18n", body[0] + "; return deviceError;")(i18n);
     const want = [["vpn is not enabled", "turned off"], ["device Phone exists", "A device called Phone already exists"],
-                  ["invalid name", "That name cannot be used"], ["novrin-vpn: disk full", "disk full"], ["", "could not be added"]];
+                  ["invalid name", "That name cannot be used"], ["could not write the device file", "your home folder"], ["novrin-vpn: disk full", "disk full"], ["", "could not be added"]];
     want.forEach(([e, w]) => { const got = f(e, "Phone"); if (!got.includes(w) || got.includes("novrin-vpn:")) bad.push(`deviceError(${JSON.stringify(e)}) = ${got}`); });
 }
 if (!/root\.deviceQr = root\.messageOk \? out\.qr : "";/.test(main)) bad.push("the QR path is not kept from qr=");

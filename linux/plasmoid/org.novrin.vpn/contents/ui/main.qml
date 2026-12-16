@@ -206,6 +206,7 @@ PlasmoidItem {
         if (/not enabled/.test(err)) return i18n("The VPN server is turned off on this PC, so no device can be added.");
         if (/exists/.test(err)) return i18n("A device called %1 already exists. Pick another name.", name);
         if (/invalid name/.test(err)) return i18n("That name cannot be used. Use letters, numbers, dots, dashes and underscores, up to 32.");
+        if (/could not write the device file/.test(err)) return i18n("The device file could not be saved in your home folder, so nothing was added. Check that your home folder is there and yours, then try again.");
         return err.replace(/^novrin-vpn: /, "") || i18n("The device could not be added.");
     }
     function forgetQr() {
