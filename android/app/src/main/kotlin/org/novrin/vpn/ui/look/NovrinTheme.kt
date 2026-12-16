@@ -104,12 +104,16 @@ private val Type = Typography(
 val LocalMotion = staticCompositionLocalOf { true }
 
 /**
- * Novrin's look: dark only, no dynamic colour. [motion] defaults to the platform setting
+ * Novrin's look: dark only, no dynamic colour, in one of the colour [style]s. [motion] defaults to the platform setting
  * (Settings.Global.ANIMATOR_DURATION_SCALE; 0 means no motion).
  */
 @Composable
-fun NovrinTheme(motion: Boolean = rememberMotionEnabled(), content: @Composable () -> Unit) {
+fun NovrinTheme(
+    style: NovrinStyle = NovrinStyle.Novrin,
+    motion: Boolean = rememberMotionEnabled(),
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(colorScheme = Scheme, typography = Type) {
-        CompositionLocalProvider(LocalMotion provides motion, content = content)
+        CompositionLocalProvider(LocalMotion provides motion, LocalStyle provides style, content = content)
     }
 }

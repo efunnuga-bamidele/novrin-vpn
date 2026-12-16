@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Nothing of this app is backed up or moved to a new phone: the Surfshark key stays here. -->
+<!-- Nothing of this app is backed up or moved to a new phone: the profiles and their keys stay here. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

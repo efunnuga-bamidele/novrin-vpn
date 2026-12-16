@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,14 +75,20 @@ fun RoundActionButton(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .95f else 1f, motionSpec(spring(.65f, 300f)), label = "press")
     val shown by animateFloatAsState(progress.coerceIn(0f, 1f), motionSpec(progressSpec), label = "ring")
+    val palette = LocalStyle.current.palette
     val halo = when (mode) {
         ActionMode.Connected -> Color(0xB32DD4BF)
-        else -> Color(0xBF3554D1)
+        else -> palette.glow
     }
-    val haloAlpha = if (mode == ActionMode.Running) .55f else 1f
-    Box(modifier.size(diameter + 36.dp), contentAlignment = Alignment.Center) {
-        // Halo: inset -18, radial blue .75 > teal .25 at 50% > transparent 70%, breathing 3.6 s.
-        Canvas(Modifier.fillMaxSize().breathing(3600)) {
+    // The glow pulses while connecting (1.6 s) and is steady otherwise; no loop without motion.
+    val running = mode == ActionMode.Running && rememberLoopsAllowed()
+    val haloAlpha = if (mode == ActionMode.Running) loopingFloat(.35f, .95f, 1600, rest = .55f).value else 1f
+    Box(
+        modifier.size(diameter + 36.dp).semantics { this[Looping] = running },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Halo: inset -18, radial glow .75 > teal .25 at 50% > transparent 70%.
+        Canvas(Modifier.fillMaxSize()) {
             drawCircle(
                 Brush.radialGradient(
                     0f to halo.copy(alpha = halo.alpha * haloAlpha),
@@ -102,7 +109,7 @@ fun RoundActionButton(
         ) {
             ProgressRing(shown, Modifier.fillMaxSize())
             Crossfade(mode, animationSpec = motionSpec(tween(500)), label = "face") { m ->
-                Canvas(Modifier.fillMaxSize().padding(diameter * 8f / 100f)) { drawFace(m) }
+                Canvas(Modifier.fillMaxSize().padding(diameter * 8f / 100f)) { drawFace(m, palette) }
             }
             AnimatedContent(
                 label,
@@ -127,7 +134,7 @@ fun RoundActionButton(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFace(mode: ActionMode) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFace(mode: ActionMode, p: StylePalette) {
     val (linear, shadow, highlight) = when (mode) {
         ActionMode.Running -> Triple(
             cssLinear(150f, 0f to Color(0xFF26306A), 1f to Color(0xFF151B45)), Color(0x59000000), .20f,
@@ -137,8 +144,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFace(mode: Acti
             Color(0x8014B8A6), .50f,
         )
         ActionMode.Idle, ActionMode.Done -> Triple(
-            cssLinear(150f, 0f to Color(0xFF5A7CFF), .45f to Color(0xFF3554D1), 1f to Color(0xFF11A394)),
-            Color(0x8C3554D1), .50f,
+            cssLinear(150f, 0f to p.accent[0], .45f to p.accent[1], 1f to p.accent[2]),
+            p.glow.copy(alpha = .55f), .50f,
         )
     }
     val r = size.minDimension / 2f

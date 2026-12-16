@@ -105,12 +105,13 @@ object NovrinBrushes {
     val Glass: Brush = cssLinear(160f, 0f to Color(0x16FFFFFF), 1f to Color(0x09FFFFFF))
     val Sheet: Brush = cssLinear(170f, 0f to Color(0xF0202960), 1f to Color(0xF50E1330))
 
-    /** The hero card's fill (phone: radial at 50% 28% over linear 170deg). */
-    fun hero(state: HeroState): List<Brush> {
+    /** The hero card's fill in [p]'s colours (phone: radial at 50% 28% over linear 170deg). */
+    fun hero(state: HeroState, p: StylePalette = NovrinStyle.Novrin.palette): List<Brush> {
         val (glow, linear) = when (state) {
-            HeroState.Off -> Color(0x4D3554D1) to cssLinear(170f, 0f to Color(0xFF1B2358), 1f to Color(0xFF10163A))
-            HeroState.Connecting -> Color(0x6B7DD3FC) to
-                cssLinear(170f, 0f to Color(0xFF3554D1), .7f to Color(0xFF1B2A7A), 1f to Color(0xFF141C55))
+            HeroState.Off -> p.heroOffGlow to cssLinear(170f, 0f to p.heroOff[0], 1f to p.heroOff[1])
+            HeroState.Connecting -> p.heroConnectingGlow to
+                cssLinear(170f, 0f to p.heroConnecting[0], 1f to p.heroConnecting[1])
+            // Connected is the shared "ok" teal in every style: it is a status, not decoration.
             HeroState.Connected -> Color(0x7A5EEAD4) to
                 cssLinear(170f, 0f to Color(0xFF0F9488), .55f to Color(0xFF0B5563), 1f to Color(0xFF0B3045))
         }

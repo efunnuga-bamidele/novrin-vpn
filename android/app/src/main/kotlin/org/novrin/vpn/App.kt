@@ -8,16 +8,40 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.data.AndroidKeystoreKey
-import org.novrin.vpn.data.KeyVault
-import org.novrin.vpn.data.LastLocationStore
-import org.novrin.vpn.data.ServerRepository
+import org.novrin.vpn.data.LastProfileStore
+import org.novrin.vpn.data.Migration
+import org.novrin.vpn.data.ProfileVault
+import org.novrin.vpn.data.StyleStore
 import org.novrin.vpn.ui.connectedAtAfter
 
-/** The app's stores, one place for their files. All of them do blocking I/O: call off the main thread. */
+/**
+ * The app's stores, one place for their files. All of them do blocking I/O: call off the main
+ * thread. The first store asked for in a process runs the 1.x [Migration] first, whoever asks
+ * (the app, the tile, or Android's always-on start of the service).
+ */
 object Stores {
-    fun vault(c: Context) = KeyVault(File(c.noBackupFilesDir, "surfshark-key.bin"), AndroidKeystoreKey())
-    fun lastLocation(c: Context) = LastLocationStore(File(c.noBackupFilesDir, "last-location.conf"))
-    fun servers(c: Context) = ServerRepository(File(c.cacheDir, "surfshark-servers.json"))
+    @Volatile private var migrated = false
+
+    private fun migrate(c: Context) {
+        if (migrated) return
+        synchronized(this) {
+            if (migrated) return
+            Migration(c.noBackupFilesDir, c.cacheDir) { AndroidKeystoreKey(Migration.OLD_KEY_ALIAS).delete() }.run()
+            migrated = true
+        }
+    }
+
+    fun profiles(c: Context): ProfileVault {
+        migrate(c)
+        return ProfileVault(File(c.noBackupFilesDir, ProfileVault.FILE), AndroidKeystoreKey(ProfileVault.KEY_ALIAS))
+    }
+
+    fun lastProfile(c: Context): LastProfileStore {
+        migrate(c)
+        return LastProfileStore(File(c.noBackupFilesDir, LastProfileStore.FILE))
+    }
+
+    fun style(c: Context) = StyleStore(File(c.noBackupFilesDir, StyleStore.FILE))
 
     /** Android's VPN consent (VpnService.prepare) has been given to this app. */
     fun hasConsent(c: Context) = VpnService.prepare(c) == null

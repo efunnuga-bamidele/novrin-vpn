@@ -17,6 +17,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Dark bars whatever the system theme: the backdrop is always dark, so bar icons stay light.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
-        setContent { NovrinTheme { VpnApp(model) } }
+        setContent { NovrinTheme(style = model.style) { VpnApp(model) } }
     }
 }
