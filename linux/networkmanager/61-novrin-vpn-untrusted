@@ -6,15 +6,17 @@
 #   /usr/libexec/novrin-vpn-killswitch writes: no file, nothing. profile=NAME names the profile
 #   (checked before use). A file with no profile= (as an upgrade from 1.x leaves it) connects the
 #   user's default profile, but only when their own setting says autoconnect_untrusted=on.
-# - The VPN is connected as the user of the active session on seat0, with
-#   "novrin-vpn connect [NAME]", so the home server's name is looked up again and the user's own
-#   settings apply. No such user (the login screen, nobody logged in): nothing. This script, running
-#   as root, never reads anyone's home folder; novrin-vpn, running as that user, does.
+# - The work is done here, as root: the helper's "refresh" (/usr/libexec/novrin-vpn-killswitch,
+#   so the home server's name is looked up again), then "nmcli connection up id 'Novrin NAME'".
+#   No runuser or pkexec: a user started that way has no logind session, so polkit would refuse.
+# - The user of the active session on seat0 must be there (not the login screen); with no profile=,
+#   only their settings are read from ~/.config/novrin/vpn.conf (autoconnect_untrusted,
+#   reconnect_last, last_profile): read, never sourced, a regular file they own, each value checked.
 # - Nothing is done when a Novrin profile is already up, or on a machine that runs Novrin Server
 #   (it is the VPN server itself).
-# - Timing: the "already up" check gets 10 seconds, the connectivity check 15 and the connect 30
-#   (with no profile= chosen, novrin-vpn status first gets 10 more), so at worst an "up" takes
-#   about a minute, during which NetworkManager's later dispatcher scripts wait their turn.
+# - Timing: the "already up" check gets 10 seconds, the connectivity check 15, the refresh 30 and
+#   the connect 30, so at worst an "up" takes about a minute and a half, during which
+#   NetworkManager's later dispatcher scripts wait their turn.
 # - Captive portals: with the kill switch off, the VPN is connected only once NetworkManager
 #   reports full connectivity ("nmcli networking connectivity check"). On portal, limited, none or
 #   no answer in 15 seconds, the network is noted in /run/novrin-vpn/autoconnect-pending and the
@@ -35,6 +37,7 @@ PENDING="${ROOT}/run/novrin-vpn/autoconnect-pending"  # root's /run: only root w
 NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'  # novrin-vpn's profile names
 UUID_RE='^[A-Za-z0-9-]{1,64}$'
 USER_RE='^[a-z_][a-z0-9_-]{0,31}$'
+HELPER="${ROOT}/usr/libexec/novrin-vpn-killswitch"
 
 case "${2:-}" in
     up) uuid="${CONNECTION_UUID:-}"; [[ -n "${uuid}" ]] || exit 0 ;;
@@ -75,13 +78,25 @@ session="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
 info="$(loginctl show-session "${session}" -p Name -p User -p Class 2>/dev/null)"
 user="$(sed -n 's/^Name=//p' <<< "${info}")"; uid="$(sed -n 's/^User=//p' <<< "${info}")"
 [[ "$(sed -n 's/^Class=//p' <<< "${info}")" == user && "${user}" =~ ${USER_RE} && "${uid}" =~ ^[1-9][0-9]{0,9}$ ]] || exit 0
-as_user() {  # SECONDS novrin-vpn ARGS...: run as that user (runuser sets HOME), with their runtime folder
-    local t="$1"; shift
-    timeout "${t}" runuser -u "${user}" -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME \
-        XDG_RUNTIME_DIR="${ROOT}/run/user/${uid}" "$@"
+nm_profiles() {  # the Novrin profiles' short names, as novrin-vpn lists them
+    timeout 10 nmcli -t -f NAME,TYPE connection show 2>/dev/null | sed -n 's/^Novrin \(.*\):wireguard$/\1/p' | grep -E "${NAME_RE}"
 }
 if [[ -z "${profile}" ]]; then  # no profile chosen: only when the user's own setting is on
-    as_user 10 novrin-vpn status 2>/dev/null | grep -qx 'autoconnect_untrusted=on' || exit 0
+    entry="$(getent passwd "${user}" 2>/dev/null)"; home="$(cut -d: -f6 <<< "${entry}")"
+    [[ "$(cut -d: -f3 <<< "${entry}")" == "${uid}" && "${home}" == /* ]] || exit 0
+    conf="${home}/.config/novrin/vpn.conf"
+    [[ -f "${conf}" && ! -L "${conf}" ]] || exit 0
+    [[ -n "${ROOT}" || "$(stat -c %u -- "${conf}")" == "${uid}" ]] || exit 0  # theirs, not a link to root's
+    settings="$(head -c 65536 -- "${conf}")"
+    setting() { sed -n "s/^$1=//p" <<< "${settings}" | tail -n 1; }
+    [[ "$(setting autoconnect_untrusted)" == on ]] || exit 0
+    last="$(setting last_profile)"
+    if [[ "$(setting reconnect_last)" != off && "${last}" =~ ${NAME_RE} ]] && nm_profiles | grep -qxF -- "${last}"; then
+        profile="${last}"
+    else
+        profile="$(nm_profiles | head -n 1)"
+    fi
+    [[ "${profile}" =~ ${NAME_RE} ]] || exit 0
 fi
 
 killswitch_on() {  # the boot flag or the nftables table
@@ -101,5 +116,9 @@ if [[ "${2}" == up ]] && ! killswitch_on; then
     esac
 fi
 
-as_user 30 novrin-vpn connect ${profile:+"${profile}"} >/dev/null 2>&1
+# The home server's address changes: look its name up again and pin it (and with the kill switch
+# on, let through only that address), as "novrin-vpn connect" does. With the kill switch on, a
+# failed refresh means no connect, as there.
+if ! timeout 30 "${HELPER}" refresh >/dev/null 2>&1 && killswitch_on; then exit 0; fi
+timeout 30 nmcli connection up id "Novrin ${profile}" >/dev/null 2>&1
 exit 0

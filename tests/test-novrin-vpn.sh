@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Acceptance cases for Novrin VPN 2.0: the novrin-vpn command (a client for the user's own WireGuard
 # server), its kill switch root helper, the polkit rule and the boot unit, with stand-ins for nmcli,
-# pkexec, nft, shred, loginctl, runuser, novrin-server, qrencode and the helper's DNS lookup. How the
-# OS image installs them is checked in the OS repository (docs/os-side-checks.md).
+# pkexec, nft, shred, loginctl, runuser (the dispatcher must not call it), getent, novrin-server,
+# qrencode and the helper's DNS lookup. How the OS image installs them is checked in the OS
+# repository (docs/os-side-checks.md).
 # Usage: bash tests/test-novrin-vpn.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -75,6 +76,9 @@ BODY
 fake runuser <<'BODY'
 [[ "$1" == -u && "$3" == -- ]] || exit 1
 shift 3; exec "$@"
+BODY
+fake getent <<'BODY'
+[[ "$*" == "passwd alice" ]] && echo "alice:x:1000:1000::${HOME}:/bin/bash"
 BODY
 fake novrin-vpn <<'BODY'
 exec bash "${CLI_SRC}" "$@"
@@ -537,6 +541,13 @@ helper autoconnect clear
 dispatch() { CONNECTION_UUID="$1" bash "${DISPATCHER}" wlp2s0 "$2"; }
 change() { CONNECTIVITY_STATE="$1" bash "${DISPATCHER}" "" connectivity-change; }
 PENDING="${R}/run/novrin-vpn/autoconnect-pending"
+# The dispatcher runs the helper as /usr/libexec/novrin-vpn-killswitch, here under the test root.
+mkdir -p "${R}/usr/libexec"; cat > "${R}/usr/libexec/novrin-vpn-killswitch" <<'BODY'; chmod +x "${R}/usr/libexec/novrin-vpn-killswitch"
+#!/usr/bin/bash
+echo "novrin-vpn-killswitch $*" >> "${CALLS}"
+exec bash "${HELPER_SRC}" "$@"
+BODY
+as_root() { ! grep -qE '^(runuser|pkexec|novrin-vpn) ' "${LOG}"; }  # the dispatcher did the work itself
 printf 'connection.type:802-11-wireless\n802-11-wireless-security.key-mgmt:\n' > "${STATE}/nm-conn-u-open"
 printf 'connection.type:802-11-wireless\n802-11-wireless-security.key-mgmt:owe\n' > "${STATE}/nm-conn-u-owe"
 printf 'connection.type:802-11-wireless\n802-11-wireless-security.key-mgmt:wpa-psk\n' > "${STATE}/nm-conn-u-wpa"
@@ -548,10 +559,8 @@ dreset() {  # profiles home and cabin.v2, none up, full connectivity, nothing wa
 connects() { grep -q '^nmcli connection up' "${LOG}"; }
 ups() { grep -c '^nmcli connection up id Novrin home$' "${LOG}"; }
 helper autoconnect set cabin.v2; dreset; dispatch u-open up
-[[ "$(up)" == cabin.v2 ]] && grep -qx 'novrin-vpn connect cabin.v2' "${LOG}" \
-    && grep -qx "runuser -u alice -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME XDG_RUNTIME_DIR=${R}/run/user/1000 novrin-vpn connect cabin.v2" "${LOG}" \
-    && [[ "$(cut -d' ' -f1 "${R}/run/user/1000/novrin-vpn/since")" == cabin.v2 ]]
-result "dispatcher connects the chosen profile (profile=NAME) on open Wi-Fi, as the user at the machine" $?
+[[ "$(up)" == cabin.v2 ]] && before 'novrin-vpn-killswitch refresh' 'nmcli connection up id Novrin cabin.v2' && as_root
+result "dispatcher connects the chosen profile (profile=NAME) on open Wi-Fi as root: the helper's refresh, then nmcli up; no runuser, no pkexec" $?
 dreset; dispatch u-owe up; [[ "$(up)" == cabin.v2 ]]
 result "dispatcher connects on Enhanced Open (OWE) Wi-Fi" $?
 dreset; dispatch u-wpa up; ! connects; result "dispatcher does nothing on WPA Wi-Fi" $?
@@ -582,15 +591,21 @@ printf 'Name=alice\nUser=1000\nClass=user\n' > "${STATE}/session"
 result "dispatcher does nothing without a user at the machine (login screen, odd name, root, no session)" ${ok}
 # 2.0's upgrade leaves the choice with no profile=: the user's default profile, if their setting is on.
 : > "${CHOICE}"; dreset; printf 'config_version=2\nautoconnect_untrusted=on\nlast_profile=cabin.v2\n' > "${CONFF}"; dispatch u-open up
-[[ "$(up)" == cabin.v2 ]] && grep -qx 'novrin-vpn connect' "${LOG}" && before 'novrin-vpn status' 'novrin-vpn connect'
-result "dispatcher with no profile= set connects the user's default profile (novrin-vpn connect)" $?
+[[ "$(up)" == cabin.v2 ]] && as_root
+result "dispatcher with no profile= set connects the user's default profile, read from their vpn.conf" $?
+dreset; printf 'config_version=2\nautoconnect_untrusted=on\nlast_profile=cabin.v2\nreconnect_last=off\n' > "${CONFF}"; dispatch u-open up
+[[ "$(up)" == home ]] && as_root
+result "dispatcher with no profile= set and reconnect_last off connects the first profile" $?
+dreset; printf 'autoconnect_untrusted=on\nlast_profile=cabin.v2\n' > "${WORK}/other.conf"; mv "${CONFF}" "${CONFF}.real"
+ln -s "${WORK}/other.conf" "${CONFF}"; dispatch u-open up; rm -f "${CONFF}"; mv "${CONFF}.real" "${CONFF}"; ! connects
+result "dispatcher does not follow a symlinked vpn.conf" $?
 dreset; printf 'config_version=2\nlast_profile=cabin.v2\n' > "${CONFF}"; dispatch u-open up
-! connects && ! grep -q '^novrin-vpn connect' "${LOG}"
+! connects && as_root
 result "dispatcher with no profile= set and autoconnect_untrusted off connects nothing" $?
 helper autoconnect set home; dreset; dispatch u-open up
 [[ "$(up)" == home && "$(ep_home)" == 198.51.100.20:51820 ]] \
-    && before 'pkexec /usr/libexec/novrin-vpn-killswitch refresh' 'nmcli connection up id Novrin home'
-result "dispatcher connects through novrin-vpn connect, so the home server's address is looked up again" $?
+    && before 'novrin-vpn-killswitch refresh' 'nmcli connection up id Novrin home' && as_root
+result "dispatcher has the helper (run directly, as root) look the home server's name up again before nmcli up" $?
 # The hotel case: an open Wi-Fi network with a captive portal.
 dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-open up
 ! connects && grep -qx 'nmcli networking connectivity check' "${LOG}" && [[ "$(cat "${PENDING}")" == u-open ]]
@@ -618,7 +633,7 @@ result "kill switch on (boot flag): connects on up behind a portal" $?
 dreset; echo portal > "${STATE}/nm-connectivity"; touch "${STATE}/nft-table"; dispatch u-open up
 [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && ! grep -q '^nmcli networking' "${LOG}"
 result "kill switch on (nftables table loaded): connects on up behind a portal" $?
-dreset; helper autoconnect clear; rm -f "${R}/run/user/1000/novrin-vpn/since"
+dreset; helper autoconnect clear
 
 # --- on the server PC (novrin-server vpn ...) --------------------------------------------------
 srv() {  # srv: the server edition with a Novrin Server stand-in that follows Release 37's contract
