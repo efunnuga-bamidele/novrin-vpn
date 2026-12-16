@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- **Add a device** (server PC): when Novrin Server cannot save the device file in your home
+  folder, the app now says so in plain words. Nothing is added, and you can try again.
+
 ## 2.0.0
 
 - **Gone**: NordVPN and Surfshark. Novrin VPN no longer works with either of them.

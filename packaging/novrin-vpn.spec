@@ -121,6 +121,9 @@ fi
 %{plasmoiddir}/metadata.json
 
 %changelog
+* Wed Dec 16 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.0.1-1
+- Add a device: plain words when the device file cannot be saved in your home folder
+
 * Wed Dec 16 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.0.0-1
 - Connects to your own Novrin VPN server: import the .conf it made, or add a device with a QR code on the server PC
 - Reconnect to my last profile, kill switch and open Wi-Fi connect are kept
