@@ -11,6 +11,7 @@ import org.novrin.vpn.data.AndroidKeystoreKey
 import org.novrin.vpn.data.LastProfileStore
 import org.novrin.vpn.data.Migration
 import org.novrin.vpn.data.ProfileVault
+import org.novrin.vpn.data.StyleStore
 import org.novrin.vpn.ui.connectedAtAfter
 
 /**
@@ -39,6 +40,8 @@ object Stores {
         migrate(c)
         return LastProfileStore(File(c.noBackupFilesDir, LastProfileStore.FILE))
     }
+
+    fun style(c: Context) = StyleStore(File(c.noBackupFilesDir, StyleStore.FILE))
 
     /** Android's VPN consent (VpnService.prepare) has been given to this app. */
     fun hasConsent(c: Context) = VpnService.prepare(c) == null

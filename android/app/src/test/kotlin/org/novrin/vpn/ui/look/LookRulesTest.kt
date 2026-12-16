@@ -24,4 +24,9 @@ class LookRulesTest {
         assertTrue(motionEnabled(1f))
         assertTrue(motionEnabled(.5f))
     }
+
+    @Test
+    fun `animators turned off by the system turn motion off`() {
+        assertFalse(motionEnabled(1f, animatorsEnabled = false))
+    }
 }

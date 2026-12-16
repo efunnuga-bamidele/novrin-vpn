@@ -101,6 +101,7 @@ fun VpnApp(vm: VpnViewModel) {
         },
         remove = { vm.remove(it) },
         openVpnSettings = { openVpnSettings(context) },
+        setStyle = { vm.setStyle(it) },
     )
     VpnScreen(state, actions, snackbar)
 }

@@ -4,7 +4,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -145,13 +152,37 @@ private val OrbitFront2 = svg("M16 100A84 18 0 0 0 184 100")
  */
 @Composable
 fun GlobeEmblem(state: HeroState, modifier: Modifier = Modifier, size: Dp = 144.dp) {
-    val turn = loopingFloat(0f, 1f, 9000, rest = .125f, reverse = false, easing = androidx.compose.animation.core.LinearEasing).value
-    val dot = loopingFloat(1f, 1.25f, 2400, rest = 1f).value
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+    val palette = LocalStyle.current.palette
+    // Only connecting loops: the globe turns and pulses. Idle and connected are still; on leaving
+    // connecting it springs back to rest from wherever it was.
+    val spinning = state == HeroState.Connecting && rememberLoopsAllowed()
+    val last = remember { floatArrayOf(.125f, 1f) }
+    val settleTurn = remember { Animatable(.125f) }
+    val settleScale = remember { Animatable(1f) }
+    val settle = motionSpec(spring<Float>(dampingRatio = .65f, stiffness = 300f))
+    if (spinning) {
+        last[0] = loopingFloat(.125f, 1.125f, 6000, reverse = false, easing = androidx.compose.animation.core.LinearEasing).value
+        last[1] = loopingFloat(1f, 1.05f, 1600, rest = 1f).value
+    }
+    LaunchedEffect(spinning) {
+        if (!spinning) {
+            val t = last[0]
+            settleTurn.snapTo(t); settleScale.snapTo(last[1])
+            launch { settleTurn.animateTo(if (t - .125f > .5f) 1.125f else .125f, settle) }
+            settleScale.animateTo(1f, settle)
+            last[0] = .125f; last[1] = 1f
+        }
+    }
+    val turn = if (spinning) last[0] else settleTurn.value
+    val pulse = if (spinning) last[1] else settleScale.value
+    Box(
+        modifier.size(size).semantics { this[Looping] = spinning }.graphicsLayer { scaleX = pulse; scaleY = pulse },
+        contentAlignment = Alignment.Center,
+    ) {
         Ripples(state == HeroState.Connecting, size * .62f, Modifier.fillMaxSize())
         if (state != HeroState.Off) {
-            val halo = if (state == HeroState.Connected) Color(0xA62DD4BF) else Color(0xA65B8CFF)
-            Canvas(Modifier.fillMaxSize().breathing(4000, enabled = state == HeroState.Connected)) {
+            val halo = if (state == HeroState.Connected) Color(0xA62DD4BF) else palette.glow.copy(alpha = .65f)
+            Canvas(Modifier.fillMaxSize()) {
                 drawCircle(Brush.radialGradient(0f to halo, .65f to Color.Transparent, radius = this.size.minDimension * .48f))
             }
         }
@@ -159,14 +190,14 @@ fun GlobeEmblem(state: HeroState, modifier: Modifier = Modifier, size: Dp = 144.
             val off = state == HeroState.Off
             withSaturation(if (off) .45f else 1f, if (off) .85f else 1f) {
                 scale(this.size.width / 200f, this.size.height / 200f, Offset.Zero) {
-                    drawGlobe(state == HeroState.Connected, turn, dot)
+                    drawGlobe(state == HeroState.Connected, turn, 1f, palette.emblem)
                 }
             }
         }
     }
 }
 
-private fun DrawScope.drawGlobe(connected: Boolean, turn: Float, dot: Float) {
+private fun DrawScope.drawGlobe(connected: Boolean, turn: Float, dot: Float, p: Palette) {
     val ring = Brush.horizontalGradient(
         0f to Color(0x33A5E4FF), .5f to Color(0xE6FFFFFF), 1f to Color(0x4D5EEAD4), startX = 6f, endX = 194f,
     )
@@ -176,7 +207,7 @@ private fun DrawScope.drawGlobe(connected: Boolean, turn: Float, dot: Float) {
     val sphere = if (connected) {
         listOf(0f to Color(0xFFC8FFF4), .3f to Color(0xFF2DD4BF), .7f to Color(0xFF0F9488), 1f to Color(0xFF083D4A))
     } else {
-        listOf(0f to Color(0xFFC4ECFF), .3f to Color(0xFF5B8CFF), .7f to Color(0xFF3554D1), 1f to Color(0xFF101A5C))
+        listOf(0f to p.c1, .3f to androidx.compose.ui.graphics.lerp(p.c1, p.c2, .6f), .7f to p.c2, 1f to p.c3)
     }
     // radialGradient cx .36 cy .3 r .8 of the sphere's box (38..162).
     drawPath(GlobeBody, Brush.radialGradient(*sphere.toTypedArray(), center = Offset(38f + 124f * .36f, 38f + 124f * .3f), radius = 124f * .8f))
@@ -195,6 +226,8 @@ private fun DrawScope.drawGlobe(connected: Boolean, turn: Float, dot: Float) {
             Offset(40f, 40f), Size(80f, 52f), alpha = .7f,
         )
     }
+    // Specular glint: a small sharp highlight over the soft one, for the glossy 3D feel.
+    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = .9f), Color.Transparent), Offset(74f, 64f), 10f), 10f, Offset(74f, 64f))
     drawCircle(Color.White.copy(alpha = .3f), 62f, c, style = Stroke(1.5f))
     rotate(-18f, c) {
         drawPath(OrbitFront, ring, style = Stroke(3.5f))

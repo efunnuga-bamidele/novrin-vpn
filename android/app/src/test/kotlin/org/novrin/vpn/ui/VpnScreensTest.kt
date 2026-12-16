@@ -14,6 +14,7 @@ import org.novrin.vpn.core.Fixtures
 import org.novrin.vpn.core.Profile
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.core.WgConf
+import org.novrin.vpn.ui.look.NovrinStyle
 import org.novrin.vpn.ui.look.NovrinTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -40,10 +41,10 @@ class VpnScreensTest {
     private val base = empty.copy(profiles = profiles, lastProfile = "home")
     private val actions = VpnActions({}, {}, {}, {}, {}, {}, {}, {})
 
-    private fun shot(name: String, state: VpnScreenState, sheet: Sheet = Sheet.None, fontScale: Float = 1f) =
+    private fun shot(name: String, state: VpnScreenState, sheet: Sheet = Sheet.None, fontScale: Float = 1f, style: NovrinStyle = NovrinStyle.Novrin) =
         captureRoboImage("build/outputs/roborazzi/vpn2-android-$name.png") {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState(), sheet) }
+                NovrinTheme(style, motion = false) { VpnScreen(state, actions, SnackbarHostState(), sheet) }
             }
         }
 
@@ -57,6 +58,12 @@ class VpnScreensTest {
     @Test fun connecting() = shot("connecting", base.copy(status = VpnStatus.Connecting("home")))
 
     @Test fun connected() = shot("home-connected", up(base, "home"))
+
+    @Test fun connectedViolet() = shot("home-connected-violet", up(base, "home"), style = NovrinStyle.Violet)
+
+    @Test fun connectedEmerald() = shot("home-connected-emerald", up(base, "home"), style = NovrinStyle.Emerald)
+
+    @Test fun connectedEmber() = shot("home-connected-ember", up(base, "home"), style = NovrinStyle.Ember)
 
     @Test fun failedFont13() = shot("failed-font13", base.copy(status = VpnStatus.Failed(Failure.NO_NETWORK)), fontScale = 1.3f)
 

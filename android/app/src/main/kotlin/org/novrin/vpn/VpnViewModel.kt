@@ -21,6 +21,7 @@ import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.core.WgConf
 import org.novrin.vpn.ui.importMessage
 import org.novrin.vpn.ui.inUse
+import org.novrin.vpn.ui.look.NovrinStyle
 import org.novrin.vpn.ui.parseQr
 import org.novrin.vpn.vpn.Notices
 import org.novrin.vpn.vpn.NovrinVpnService
@@ -34,6 +35,9 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** "Reconnect to my last profile" and the profile last connected. */
     var last by mutableStateOf(LastProfileState())
+        private set
+    /** The colour style. */
+    var style by mutableStateOf(NovrinStyle.Novrin)
         private set
     /** A one-off message (string resource) for the snackbar. */
     var message by mutableStateOf<Int?>(null)
@@ -52,6 +56,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         val (p, l) = withContext(Dispatchers.IO) { Stores.profiles(ctx).list() to Stores.lastProfile(ctx).load() }
         profiles = p
         last = l
+        style = withContext(Dispatchers.IO) { Stores.style(ctx).load() }
     }
 
     private suspend fun store(parse: () -> ConfResult) {
@@ -84,6 +89,11 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         val removed = withContext(Dispatchers.IO) { Stores.profiles(ctx).remove(name) }
         reload()
         message = if (removed) R.string.profile_removed else R.string.remove_failed
+    }
+
+    fun setStyle(s: NovrinStyle) = viewModelScope.launch {
+        style = s
+        withContext(Dispatchers.IO) { Stores.style(ctx).save(s) }
     }
 
     fun setReconnectLast(on: Boolean) = viewModelScope.launch {

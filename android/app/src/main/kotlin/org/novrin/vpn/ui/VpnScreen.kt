@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,6 +103,13 @@ import org.novrin.vpn.ui.look.ActionMode
 import org.novrin.vpn.ui.look.GlassCard
 import org.novrin.vpn.ui.look.GlobeEmblem
 import org.novrin.vpn.ui.look.HeroState
+import org.novrin.vpn.ui.look.LayoutSpring
+import org.novrin.vpn.ui.look.motionSpec
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import org.novrin.vpn.ui.look.LocalStyle
+import org.novrin.vpn.ui.look.NovrinStyle
+import org.novrin.vpn.ui.look.accentBrush
 import org.novrin.vpn.ui.look.NovrinBrushes
 import org.novrin.vpn.ui.look.NovrinColors
 import org.novrin.vpn.ui.look.NovrinRadii
@@ -145,6 +153,8 @@ class VpnActions(
     /** Removes the named profile (after the screen's confirm). */
     val remove: (String) -> Unit,
     val openVpnSettings: () -> Unit,
+    /** A colour style picked in Settings. */
+    val setStyle: (NovrinStyle) -> Unit = {},
 )
 
 enum class Sheet { None, Profiles, Settings, KillSwitch }
@@ -179,9 +189,11 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
             Modifier.blur(if (sheet != Sheet.None) 8.dp else 0.dp).then(if (sheet != Sheet.None) Modifier.clearAndSetSemantics {} else Modifier),
             topBar = { AppBar { sheet = Sheet.Settings } },
         ) {
+            // The hero grows and the tiles tighten while connecting, connected or picking a profile.
+            val expanded = state.status is VpnStatus.Connecting || state.status is VpnStatus.Connected || sheet == Sheet.Profiles
             val tiles: @Composable () -> Unit = {
                 Tiles(
-                    state, shown,
+                    state, shown, expanded,
                     onProfiles = if (wide) null else ({ sheet = Sheet.Profiles }),
                     onKillSwitch = { sheet = Sheet.KillSwitch },
                     actions = actions,
@@ -189,7 +201,7 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
             }
             if (wide) {
                 Row(Modifier.fillMaxSize().padding(horizontal = NovrinSpace.S24), horizontalArrangement = Arrangement.spacedBy(NovrinSpace.S24)) {
-                    MainColumn(state, shown, actions, tiles, Modifier.weight(1f))
+                    MainColumn(state, shown, expanded, actions, tiles, Modifier.weight(1f))
                     GlassCard(
                         Modifier.weight(1f).fillMaxHeight().padding(top = NovrinSpace.S8, bottom = NovrinSpace.S16),
                         radius = NovrinRadii.Hero, contentPadding = PaddingValues(NovrinSpace.S16),
@@ -198,7 +210,7 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
                     }
                 }
             } else {
-                MainColumn(state, shown, actions, tiles, Modifier.padding(horizontal = NovrinSpace.Gutter))
+                MainColumn(state, shown, expanded, actions, tiles, Modifier.padding(horizontal = NovrinSpace.Gutter))
             }
         }
         SheetOverlay(sheet, sheetMax, onDismiss = { sheet = Sheet.None }) { which ->
@@ -276,13 +288,13 @@ private fun SquareButton(glyph: Glyph, description: String, enabled: Boolean = t
 
 /** Hero and tiles on top, the round button centred in what is left (scrolls when the screen is short). */
 @Composable
-private fun MainColumn(state: VpnScreenState, shown: Profile?, actions: VpnActions, tiles: @Composable () -> Unit, modifier: Modifier) {
+private fun MainColumn(state: VpnScreenState, shown: Profile?, expanded: Boolean, actions: VpnActions, tiles: @Composable () -> Unit, modifier: Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val viewport = maxHeight
         Layout(
             content = {
                 Column(Modifier.padding(top = NovrinSpace.S8), verticalArrangement = Arrangement.spacedBy(NovrinSpace.S12)) {
-                    Hero(state, shown)
+                    Hero(state, shown, expanded)
                     tiles()
                 }
                 Box(contentAlignment = Alignment.Center) { ActionButton(state, actions) }
@@ -310,7 +322,7 @@ private fun ActionButton(state: VpnScreenState, actions: VpnActions) {
 }
 
 @Composable
-private fun Hero(state: VpnScreenState, shown: Profile?) {
+private fun Hero(state: VpnScreenState, shown: Profile?, expanded: Boolean) {
     val status = state.status
     val hero = when (status) {
         is VpnStatus.Connected -> HeroState.Connected
@@ -318,9 +330,11 @@ private fun Hero(state: VpnScreenState, shown: Profile?) {
         else -> HeroState.Off
     }
     val shape = RoundedCornerShape(NovrinRadii.Hero)
+    val palette = LocalStyle.current.palette
+    val heroMin by animateDpAsState(if (expanded) 312.dp else 284.dp, motionSpec(LayoutSpring), label = "hero")
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 284.dp).clip(shape)
-            .drawBehind { NovrinBrushes.hero(hero).forEach { drawRect(it) } }
+        Modifier.fillMaxWidth().heightIn(min = heroMin).clip(shape)
+            .drawBehind { NovrinBrushes.hero(hero, palette).forEach { drawRect(it) } }
             .border(1.dp, NovrinColors.GlassBorder, shape),
     ) {
         // Larger text grows the card and shrinks the globe, so no line is cut.
@@ -384,10 +398,12 @@ private fun ConnectedFor(since: Long, style: TextStyle) {
 private fun TileLabel(text: String) = Text(text, style = NovrinType.TileLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun Tiles(state: VpnScreenState, shown: Profile?, onProfiles: (() -> Unit)?, onKillSwitch: () -> Unit, actions: VpnActions) {
+private fun Tiles(state: VpnScreenState, shown: Profile?, expanded: Boolean, onProfiles: (() -> Unit)?, onKillSwitch: () -> Unit, actions: VpnActions) {
     val pad = PaddingValues(horizontal = NovrinSpace.S12, vertical = NovrinSpace.S8)
-    Column(verticalArrangement = Arrangement.spacedBy(NovrinSpace.TileGap)) {
-        GlassCard(Modifier.fillMaxWidth().heightIn(min = 76.dp), contentPadding = pad, onClick = onProfiles) {
+    val profileMin by animateDpAsState(if (expanded) 64.dp else 76.dp, motionSpec(LayoutSpring), label = "tile")
+    val tileMin by animateDpAsState(if (expanded) 52.dp else 60.dp, motionSpec(LayoutSpring), label = "tiles")
+    Column(Modifier.animateContentSize(motionSpec(androidx.compose.animation.core.spring(.65f, 300f))), verticalArrangement = Arrangement.spacedBy(NovrinSpace.TileGap)) {
+        GlassCard(Modifier.fillMaxWidth().heightIn(min = profileMin), contentPadding = pad, onClick = onProfiles) {
             Row(Modifier.fillMaxWidth().align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
                 ProfileDisc(shown?.name, 44.dp)
                 Spacer(Modifier.width(NovrinSpace.S12))
@@ -401,7 +417,7 @@ private fun Tiles(state: VpnScreenState, shown: Profile?, onProfiles: (() -> Uni
         }
         // The whole tile is the switch: TalkBack reads its label, what it does, then "switch, on".
         GlassCard(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(NovrinRadii.Tile))
+            Modifier.fillMaxWidth().heightIn(min = tileMin).clip(RoundedCornerShape(NovrinRadii.Tile))
                 .toggleable(state.reconnectLast, role = Role.Switch, onValueChange = actions.setReconnectLast),
             contentPadding = pad,
         ) {
@@ -415,7 +431,7 @@ private fun Tiles(state: VpnScreenState, shown: Profile?, onProfiles: (() -> Uni
                 NovrinSwitch(state.reconnectLast, onCheckedChange = null)
             }
         }
-        GlassCard(Modifier.fillMaxWidth().heightIn(min = 60.dp), contentPadding = pad, onClick = onKillSwitch) {
+        GlassCard(Modifier.fillMaxWidth().heightIn(min = tileMin), contentPadding = pad, onClick = onKillSwitch) {
             Row(Modifier.fillMaxWidth().align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     TileLabel(stringResource(R.string.killswitch_heading))
@@ -523,7 +539,7 @@ private fun ColumnScope.ProfilesContent(
 private fun ProfileRow(p: Profile, selected: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(NovrinRadii.Row)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(if (selected) Color(0x733554D1) else Color.Transparent, shape),
+        Modifier.fillMaxWidth().clip(shape).background(if (selected) LocalStyle.current.palette.selected else Color.Transparent, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -595,6 +611,9 @@ private fun ColumnScope.SettingsContent(state: VpnScreenState, actions: VpnActio
                 GhostButton(stringResource(R.string.killswitch_open), onClick = actions.openVpnSettings)
             }
             Divider()
+            SettingRow(stringResource(R.string.style_heading), stringResource(R.string.style_text)) {}
+            StylePicker(actions.setStyle)
+            Divider()
             SettingRow(stringResource(R.string.about_app)) {
                 Text(stringResource(R.string.about_version, state.version), style = NovrinType.Body.copy(color = NovrinColors.Text2))
             }
@@ -609,8 +628,42 @@ private fun ColumnScope.KillSwitchContent(actions: VpnActions, onClose: () -> Un
     Text(stringResource(R.string.killswitch_text), Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), style = NovrinType.Body.copy(color = NovrinColors.Text2))
     val shape = RoundedCornerShape(NovrinRadii.Button)
     Box(
-        Modifier.padding(vertical = NovrinSpace.S24).fillMaxWidth().height(48.dp).clip(shape).background(NovrinBrushes.Accent, shape)
+        Modifier.padding(vertical = NovrinSpace.S24).fillMaxWidth().height(48.dp).clip(shape).background(LocalStyle.current.palette.accentBrush(), shape)
             .clickable(role = Role.Button) { actions.openVpnSettings() },
         contentAlignment = Alignment.Center,
     ) { Text(stringResource(R.string.killswitch_open), style = NovrinType.Button.copy(color = Color.White)) }
+}
+/** The colour style swatches: radio buttons named for TalkBack, the one in use ringed. */
+@Composable
+private fun StylePicker(onPick: (NovrinStyle) -> Unit) {
+    val current = LocalStyle.current
+    Row(
+        Modifier.fillMaxWidth().selectableGroup().padding(start = 9.dp, end = 9.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        for (style in NovrinStyle.entries) {
+            val name = stringResource(styleName(style))
+            val selected = style == current
+            Column(
+                Modifier.clip(RoundedCornerShape(NovrinRadii.Row))
+                    .selectable(selected, role = Role.RadioButton) { onPick(style) }
+                    .semantics(mergeDescendants = true) { contentDescription = name }
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(44.dp).border(2.dp, if (selected) NovrinColors.Text else Color.Transparent, CircleShape).padding(5.dp)) {
+                    Box(Modifier.fillMaxSize().clip(CircleShape).background(style.palette.accentBrush(), CircleShape))
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(name, style = NovrinType.Caption.copy(color = if (selected) NovrinColors.Text else NovrinColors.Text2))
+            }
+        }
+    }
+}
+
+internal fun styleName(style: NovrinStyle): Int = when (style) {
+    NovrinStyle.Novrin -> R.string.style_novrin
+    NovrinStyle.Violet -> R.string.style_violet
+    NovrinStyle.Emerald -> R.string.style_emerald
+    NovrinStyle.Ember -> R.string.style_ember
 }
