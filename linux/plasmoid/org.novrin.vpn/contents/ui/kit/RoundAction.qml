@@ -64,7 +64,7 @@ T.AbstractButton {
             inner: control.mode === "connected" ? control.tokens.haloConnected : control.tokens.haloInner
             middle: control.mode === "connected" ? Qt.alpha(control.tokens.haloConnected, 0.25) : control.tokens.haloOuter
             fade: 1
-            opacity: (control.mode === "connecting" ? 0.55 : 1) * breath.opacity
+            opacity: breath.opacity
             scale: breath.scale
         }
         GlowDisc {  // the face's drop glow, 0 12 30
@@ -176,15 +176,17 @@ T.AbstractButton {
         }
     }
 
-    // The halo breathes: scale 1 > 1.06, opacity .85 > 1, 3.6 s; still under reduced motion.
+    // While connecting the halo (the style's glow) pulses: scale 1 > 1.06, opacity .85 > 1, 3.6 s;
+    // still otherwise, under reduced motion and while not live.
     QtObject {
         id: breath
         property real scale: 1
         property real opacity: 1
     }
     SequentialAnimation {
-        running: control.live && control.visible && !control.tokens.reducedMotion
+        running: control.live && control.visible && control.mode === "connecting" && !control.tokens.reducedMotion
         loops: Animation.Infinite
+        onRunningChanged: if (!running) { breath.scale = 1; breath.opacity = 1; }
         ParallelAnimation {
             NumberAnimation { target: breath; property: "scale"; from: 1; to: 1.06; duration: control.tokens.durationBreathe / 2; easing.type: Easing.InOutSine }
             NumberAnimation { target: breath; property: "opacity"; from: 0.85; to: 1; duration: control.tokens.durationBreathe / 2; easing.type: Easing.InOutSine }

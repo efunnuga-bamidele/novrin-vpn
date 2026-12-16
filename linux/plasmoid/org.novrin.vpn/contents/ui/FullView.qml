@@ -19,7 +19,8 @@ Item {
     id: view
     property var store
 
-    readonly property Kit.Tokens tokens: Kit.Tokens {}
+    // The colour style is the plasmoid's colourStyle entry (Settings → Colour style).
+    readonly property Kit.Tokens tokens: Kit.Tokens { style: view.store.colourStyle }
     readonly property bool appMode: store.windowed && width >= 720
     readonly property bool busy: store.acting !== ""
     readonly property var st: store.vpnStatus
@@ -32,6 +33,8 @@ Item {
     readonly property string emptyText: i18n("Add your home server: on your Novrin Server PC open Novrin VPN → Add a device, or import the .conf file it made.")
     // 0 Home, 1 Profiles, 2 Settings; the last two are sheets over Home.
     property int page: 0
+    // The hero is the focus (it grows, the tiles tighten) while connecting, connected or picking a profile.
+    readonly property bool heroFocus: connected || connecting || page === 1
     // The clock of "connected for mm:ss": a second hand while connected and shown; no command runs.
     property double clock: Date.now()
     // Shown: visible, in a window that is shown and not minimised. The kit's endless animations and
@@ -136,6 +139,47 @@ Item {
         elide: Text.ElideNone
     }
     // A rounded button: the accent gradient when primary, glass otherwise.
+    // A colour style's swatch (Settings): its accent; the chosen one sits on the style's selected fill.
+    component Swatch: T.AbstractButton {
+        id: swatch
+        property string styleName
+        readonly property bool selected: view.tokens.style === styleName
+        implicitWidth: view.tokens.tapTarget + 4
+        implicitHeight: implicitWidth
+        focusPolicy: Qt.StrongFocus
+        hoverEnabled: true
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: text
+        Accessible.checkable: true
+        Accessible.checked: selected
+        Keys.onReturnPressed: swatch.clicked()
+        Keys.onEnterPressed: swatch.clicked()
+        onClicked: view.store.setColourStyle(styleName)
+        background: Rectangle {
+            radius: view.tokens.radiusButton
+            color: swatch.selected ? view.tokens.selectedFill : swatch.hovered ? view.tokens.chipFill : view.tokens.transparent
+            border.width: swatch.visualFocus ? 2 : swatch.selected ? 1 : 0
+            border.color: swatch.visualFocus ? view.tokens.focusRing : view.tokens.chipBorder
+            Kit.Fill {
+                anchors.centerIn: parent
+                width: 26
+                height: 26
+                radius: 13
+                angle: 135
+                colors: view.tokens.styles[swatch.styleName].accent
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: 32
+                height: 32
+                radius: 16
+                visible: swatch.selected
+                color: view.tokens.transparent
+                border.width: 2
+                border.color: view.tokens.white
+            }
+        }
+    }
     component PillButton: T.AbstractButton {
         id: pill
         property bool primary: false
@@ -553,7 +597,9 @@ Item {
             width: parent.width - rail.width
             height: parent.height
             readonly property real gutter: view.tokens.gutter
-            readonly property real gap: view.tokens.tileGap
+            property real gap: view.heroFocus ? view.tokens.tileGapTight : view.tokens.tileGap
+            // Layout moves: the §9 spring.
+            Behavior on gap { NumberAnimation { duration: view.tokens.durationLayout; easing.type: view.tokens.easeSpring; easing.overshoot: view.tokens.springOvershoot } }
 
             Kit.HeroCard {
                 id: heroCard
@@ -561,7 +607,8 @@ Item {
                 x: home.gutter
                 y: home.gutter
                 width: home.width - 2 * home.gutter
-                height: view.tokens.heroHeight
+                height: view.tokens.heroHeight + (view.heroFocus ? view.tokens.heroGrow : 0)
+                Behavior on height { NumberAnimation { duration: view.tokens.durationLayout; easing.type: view.tokens.easeSpring; easing.overshoot: view.tokens.springOvershoot } }
                 tokens: view.tokens
                 mode: view.connected ? "connected" : view.connecting ? "connecting" : "off"
                 overline: view.serverMode ? i18n("Server") : view.connected ? i18n("Connected") : view.connecting ? i18n("Connecting") : i18n("Off")
@@ -894,6 +941,20 @@ Item {
                         PillButton {
                             text: i18n("Open")
                             onClicked: view.page = 1
+                        }
+                    }
+                    SheetRow {
+                        id: styleRow
+                        title: i18n("Colour style")
+                        subtitle: styleRow.names[view.tokens.style] || styleRow.names.novrin
+                        readonly property var names: ({ novrin: i18n("Novrin"), violet: i18n("Violet"), emerald: i18n("Emerald"), ember: i18n("Ember") })
+                        Repeater {
+                            model: view.tokens.styleNames
+                            delegate: Swatch {
+                                required property string modelData
+                                styleName: modelData
+                                text: styleRow.names[modelData]
+                            }
                         }
                     }
                     SheetRow {

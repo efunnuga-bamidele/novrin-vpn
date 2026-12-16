@@ -286,6 +286,115 @@ for f in "${UI}"/kit/*.qml; do [[ "${f}" == */Tokens.qml ]] || palette_free+=("$
 ! grep -nE '#[0-9a-fA-F]{3,8}\b|Qt\.(rgba?|hsla?|hsva?)\(|color:\s*"' "${palette_free[@]}"
 result "colours: no hard-coded colour literals (the view and its kit) outside the kit's Tokens.qml" $?
 
+# Colour styles (design-tokens.md §10): Novrin, Violet, Emerald and Ember each define every token,
+# as colours (#rrggbb or #aarrggbb), with the right number of stops; Novrin is the default.
+python3 - "${UI}/kit/Tokens.qml" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+block = re.search(r"readonly property var styles: \(\{(.*?)\n    \}\)", src, re.S)
+SHAPE = {"backdrop": 3, "glowTopLeft": 1, "glowBottomRight": 1, "accent": 3, "glow": 1, "selectedFill": 1,
+         "emblem": 3, "heroOff": 2, "heroOffGlow": 1, "heroConnecting": 2, "heroConnectingGlow": 1}
+bad = [] if block else ["no styles block"]
+styles = re.findall(r"\n        (\w+): \{(.*?)\n        \}", block.group(1), re.S) if block else []
+if [n for n, _ in styles] != ["novrin", "violet", "emerald", "ember"]: bad.append(f"styles {[n for n, _ in styles]}")
+for name, body in styles:
+    found = {k: re.findall(r'"([^"]*)"', v) for k, v in re.findall(r"(\w+): (\[[^\]]*\]|\"[^\"]*\")", body)}
+    if set(found) != set(SHAPE): bad.append(f"{name}: tokens {sorted(set(found) ^ set(SHAPE))}")
+    for k, n in SHAPE.items():
+        vals = found.get(k, [])
+        if len(vals) != n or not all(re.fullmatch(r"#([0-9a-f]{6}|[0-9a-f]{8})", v) for v in vals): bad.append(f"{name}.{k}: {vals}")
+if 'property string style: "novrin"' not in src or 'styleNames: ["novrin", "violet", "emerald", "ember"]' not in src: bad.append("default")
+if "styles[style] !== undefined ? styles[style] : styles.novrin" not in src: bad.append("fallback")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "colour styles: novrin (default), violet, emerald and ember each define every §10 token" $?
+
+# Status colours are the same in every style and none is red (attention is amber): every status
+# token is a fixed literal, never the style's, and its hue is outside red (330°–20°).
+python3 - "${UI}/kit/Tokens.qml" <<'PY'
+import colorsys, re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+bad, seen = [], 0
+for name, value in re.findall(r"readonly property color (status\w*): (.*)", src):
+    seen += 1
+    hexm = re.fullmatch(r'"#([0-9a-f]{6})"', value.strip())
+    rgbm = re.fullmatch(r"rgba\((\d+), (\d+), (\d+), [\d.]+\)", value.strip())
+    if not (hexm or rgbm): bad.append(f"{name}: not a fixed colour: {value}"); continue
+    r, g, b = (int(hexm.group(1)[i:i + 2], 16) for i in (0, 2, 4)) if hexm else map(int, rgbm.groups())
+    h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+    if s > 0.15 and (h * 360 >= 330 or h * 360 <= 20): bad.append(f"{name}: red {value}")
+if seen < 8 or not re.search(r'statusAttention: "#fbbf24"', src): bad.append(f"status tokens: {seen}")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "colour styles: the status colours are fixed (the same in every style) and none is red" $?
+
+# The style persists as the plasmoid's colourStyle entry (contents/config/main.xml, default novrin):
+# main.qml reads and writes Plasmoid.configuration; the view's Tokens takes it; no CLI command.
+python3 - "${PLASMOID}/contents/config/main.xml" "${UI}/main.qml" "${UI}/FullView.qml" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+kcfg, main, full = (open(f, encoding="utf-8").read() for f in sys.argv[1:4])
+ns = {"k": "http://www.kde.org/standards/kcfg/1.0"}
+entry = ET.fromstring(kcfg).find(".//k:entry[@name='colourStyle']", ns)
+ok = entry is not None and entry.get("type") == "String" and entry.findtext("k:default", namespaces=ns) == "novrin"
+ok &= 'readonly property string colourStyle: Plasmoid.configuration.colourStyle || "novrin"' in main
+ok &= "function setColourStyle(name) { Plasmoid.configuration.colourStyle = name; }" in main
+ok &= main.count("Plasmoid.configuration.colourStyle =") == 1
+ok &= "Kit.Tokens { style: view.store.colourStyle }" in full
+ok &= "view.store.setColourStyle(styleName)" in full and not re.search(r'vpn\(\[[^\]]*(colou?r|style)', main, re.I)
+sys.exit(0 if ok else 1)
+PY
+result "colour styles: persisted as the plasmoid's colourStyle entry (main.xml), not through the CLI" $?
+
+# Settings → Colour style: four swatches from the style list, each a radio button with its name,
+# reachable by keyboard (Tab, Return/Enter, Space), showing which one is chosen.
+python3 - "${UI}/FullView.qml" <<'PY'
+import re, sys
+full = open(sys.argv[1], encoding="utf-8").read()
+sw = re.search(r"component Swatch: T\.AbstractButton \{(.*?)\n    \}\n", full, re.S)
+body = sw.group(1) if sw else ""
+ok = 'title: i18n("Colour style")' in full and "model: view.tokens.styleNames" in full
+ok &= all(f'{k}: i18n("{v}")' in full for k, v in [("novrin", "Novrin"), ("violet", "Violet"), ("emerald", "Emerald"), ("ember", "Ember")])
+ok &= all(x in body for x in ["focusPolicy: Qt.StrongFocus", "Accessible.role: Accessible.RadioButton", "Accessible.name: text",
+                              "Accessible.checked: selected", "Keys.onReturnPressed", "swatch.visualFocus", "view.tokens.selectedFill"])
+sys.exit(0 if ok else 1)
+PY
+result "settings: Colour style, four swatches with names, keyboard reach and the chosen one shown" $?
+
+# Motion: every endless animation in the view and its kit runs only while live (shown) and not under
+# reduced motion; the hero's and the round button's loops only while connecting; the backdrop's
+# drift is never asked for. Layout moves (hero height, the tiles' gap) use the spring tokens.
+python3 - "${UI}" <<'PY'
+import pathlib, re, sys
+ui = pathlib.Path(sys.argv[1])
+bad, loops = [], 0
+for f in [ui / "FullView.qml", *sorted((ui / "kit").glob("*.qml"))]:
+    lines = f.read_text(encoding="utf-8").splitlines()
+    for n, line in enumerate(lines):
+        if "loops: Animation.Infinite" not in line: continue
+        loops += 1
+        run = next((l for l in reversed(lines[max(0, n - 8):n]) if l.strip().startswith("running:")), "")
+        if not (re.search(r"\b\w+\.live\b", run) and re.search(r"!\w+\.tokens\.reducedMotion\b", run)):
+            bad.append(f"{f.name}:{n + 1}: {run.strip() or 'no running binding'}")
+        if f.name in ("HeroCard.qml", "RoundAction.qml") and '.mode === "connecting"' not in run:
+            bad.append(f"{f.name}:{n + 1}: loops while not connecting")
+        if f.name == "NovrinBackdrop.qml" and "backdrop.moving" not in run: bad.append(f"{f.name}: drift without moving")
+full = (ui / "FullView.qml").read_text(encoding="utf-8")
+if "moving:" in full: bad.append("FullView asks the backdrop to drift")
+hero = (ui / "kit" / "HeroCard.qml").read_text(encoding="utf-8")
+if 'property: "phase"' not in hero: bad.append("no globe turn")
+spring = "duration: view.tokens.durationLayout; easing.type: view.tokens.easeSpring; easing.overshoot: view.tokens.springOvershoot"
+for prop in ("gap", "height"):
+    if f"Behavior on {prop} {{ NumberAnimation {{ {spring} }} }}" not in full: bad.append(f"no spring on {prop}")
+if "readonly property bool heroFocus: connected || connecting || page === 1" not in full: bad.append("heroFocus")
+if loops < 7: bad.append(f"only {loops} loops seen")
+for b in bad: print("   ", b)
+sys.exit(0 if not bad else 1)
+PY
+result "motion: loops only while live, connecting and not reduced; layout moves on the spring" $?
+
 # The app kit (a copy of Shield's, compared with it in the OS repository) is imported by FullView.
 grep -qx 'import "kit" as Kit' "${UI}/FullView.qml"
 result "kit: FullView imports it" $?

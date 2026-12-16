@@ -8,7 +8,8 @@
 #   writes OUTDIR/PREFIXempty.png (no profiles yet), …disconnected, …connecting, …connected (the app
 #   window's Home), …blocked, …profiles, …settings (its sheets), …server and …server-local (the
 #   server PC's Home), …add-device-qr (a device just added: its QR sheet), …popup-off,
-#   …popup-connected, …popup-server (the tray popup) and …focus (connected, five Tab presses).
+#   …popup-connected, …popup-server (the tray popup), …focus (connected, five Tab presses) and
+#   …connected-violet, …connected-emerald, …connected-ember (the other colour styles).
 #   PREFIX defaults to "vpn-desktop-".
 #   tools/render/render-vpn.sh OUTDIR PREFIX kit renders only the design kit's sheet
 #   (tools/render/KitGallery.qml) to OUTDIR/PREFIXkit.png.
@@ -22,7 +23,7 @@
 # Look: RENDER_SCHEME (colour scheme, default NovrinEmber), RENDER_PLASMA_THEME (default novrin),
 # RENDER_ICON_THEME (default NovrinEmber), RENDER_FONT (default Inter,10).
 # One render by hand: tools/render/render-vpn.sh OUTDIR "" STATE [--page N] [--mode popup] [--size WxH] [--tab N]
-#   [--add-device NAME]
+#   [--add-device NAME] [--colour-style novrin|violet|emerald|ember]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "${HERE}/../.." && pwd)"
@@ -118,4 +119,7 @@ grab popup-off --state off --mode popup --size 396x0
 grab popup-connected --state connected --mode popup --size 396x0
 grab popup-server --state server-local --mode popup --size 396x0
 grab focus --state connected --tab 5
+for style in violet emerald ember; do
+    grab "connected-${style}" --state connected --colour-style "${style}"
+done
 ls "${OUT}/${PREFIX}"*.png

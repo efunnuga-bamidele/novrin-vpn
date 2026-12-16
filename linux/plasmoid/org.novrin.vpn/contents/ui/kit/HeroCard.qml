@@ -1,9 +1,11 @@
 // Novrin app kit: the VPN hero card of the Novrin look. A large gradient card per mode (off: navy,
 // connecting: blue, connected: teal) cross-fading, a status chip (dot and overline word), a headline,
 // a line and a detail line at the left, and the emblem (by default the globe) at the right inside
-// faint rings, with a breathing glow behind it; while connecting, rings ripple out from it.
-// Anything declared inside the card goes under the lines (the connect steps). Under reduced motion
-// nothing moves. Original Novrin work.
+// faint rings, with a glow behind it. Off and connecting take the colour style; connected is the ok
+// teal in every style. The emblem is the drawn globe (GlobeEmblem) unless an image is given. Only
+// connecting loops: the globe turns, the glow pulses, the emblem floats and rings ripple out; under
+// reduced motion or while not live nothing loops. Anything declared inside the card goes under the
+// lines (the connect steps). Original Novrin work.
 import QtQuick
 
 Item {
@@ -16,7 +18,7 @@ Item {
     property string headline
     property string subline
     property string detail
-    property url emblem: Qt.resolvedUrl("../../images/" + (mode === "connected" ? "globe-connected" : mode === "connecting" ? "globe" : "globe-off") + ".svg")
+    property url emblem              // an image instead of the drawn globe
     property real emblemSize: tokens.emblemGlobe
     default property alias content: extra.data
 
@@ -30,13 +32,13 @@ Item {
         property string forMode
         anchors.fill: parent
         radius: hero.tokens.radiusHero
-        angle: 150
+        angle: 170
         glowX: 0.78; glowY: 0.5; glowRadius: 0.42; glowFade: 1
         opacity: hero.mode === forMode ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: hero.tokens.durationHero } }
     }
     Face { forMode: "off"; colors: hero.tokens.heroOff; glow: hero.tokens.heroOffGlow }
-    Face { forMode: "connecting"; colors: hero.tokens.heroConnecting; mid: 0.7; glow: hero.tokens.heroConnectingGlow }
+    Face { forMode: "connecting"; colors: hero.tokens.heroConnecting; glow: hero.tokens.heroConnectingGlow }
     Face { forMode: "connected"; colors: hero.tokens.heroConnected; mid: 0.55; glow: hero.tokens.heroConnectedGlow }
 
     // Faint still rings around the emblem.
@@ -98,14 +100,26 @@ Item {
         opacity: breath.opacity
     }
     Image {
-        id: emblemImage
         x: hero.emblemX - width / 2
         y: hero.height / 2 - height / 2 + breath.drift
         width: hero.emblemSize
         height: width
         sourceSize: Qt.size(width * 2, height * 2)
         source: hero.emblem
+        visible: hero.emblem.toString() !== ""
         smooth: true
+    }
+    GlobeEmblem {
+        id: globe
+        x: hero.emblemX - width / 2
+        y: hero.height / 2 - height / 2 + breath.drift
+        width: hero.emblemSize
+        height: width
+        visible: hero.emblem.toString() === ""
+        tokens: hero.tokens
+        palette: hero.mode === "connected" ? hero.tokens.paletteTeal : hero.tokens.emblemPalette
+        opacity: hero.mode === "off" ? 0.82 : 1
+        Behavior on opacity { NumberAnimation { duration: hero.tokens.durationHero } }
     }
     Rectangle {  // the border
         anchors.fill: parent
@@ -187,7 +201,8 @@ Item {
         }
     }
 
-    // Breathing (scale 1 > 1.06, opacity .85 > 1, 3.6 s) and the emblem's float (8 px, 6 s).
+    // While connecting: the glow pulses (scale 1 > 1.06, opacity .85 > 1, 3.6 s), the emblem floats
+    // (8 px, 6 s) and the globe turns (5 s a turn); each settles back when connecting ends.
     QtObject {
         id: breath
         property real scale: 1
@@ -195,8 +210,9 @@ Item {
         property real drift: 0
     }
     SequentialAnimation {
-        running: hero.live && hero.visible && !hero.tokens.reducedMotion
+        running: hero.live && hero.visible && hero.mode === "connecting" && !hero.tokens.reducedMotion
         loops: Animation.Infinite
+        onRunningChanged: if (!running) { breath.scale = 1; breath.opacity = 1; }
         ParallelAnimation {
             NumberAnimation { target: breath; property: "scale"; from: 1; to: 1.06; duration: hero.tokens.durationBreathe / 2; easing.type: Easing.InOutSine }
             NumberAnimation { target: breath; property: "opacity"; from: 0.85; to: 1; duration: hero.tokens.durationBreathe / 2; easing.type: Easing.InOutSine }
@@ -207,9 +223,19 @@ Item {
         }
     }
     SequentialAnimation {
-        running: hero.live && hero.visible && !hero.tokens.reducedMotion
+        running: hero.live && hero.visible && hero.mode === "connecting" && !hero.tokens.reducedMotion
         loops: Animation.Infinite
+        onRunningChanged: if (!running) breath.drift = 0
         NumberAnimation { target: breath; property: "drift"; from: -4; to: 4; duration: hero.tokens.durationFloat / 2; easing.type: Easing.InOutSine }
         NumberAnimation { target: breath; property: "drift"; from: 4; to: -4; duration: hero.tokens.durationFloat / 2; easing.type: Easing.InOutSine }
+    }
+    NumberAnimation {
+        target: globe
+        property: "phase"
+        from: 0
+        to: 2 * Math.PI
+        duration: hero.tokens.durationTurn
+        running: hero.live && hero.visible && hero.mode === "connecting" && !hero.tokens.reducedMotion
+        loops: Animation.Infinite
     }
 }

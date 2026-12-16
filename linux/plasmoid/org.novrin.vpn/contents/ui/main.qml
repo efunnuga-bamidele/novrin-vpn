@@ -41,6 +41,8 @@ PlasmoidItem {
     // This PC is the VPN server: no Connect here, Add a device instead.
     readonly property bool serverMode: vpnStatus.server_mode === "yes"
     readonly property bool canConnect: !serverMode && profiles.length > 0
+    // The colour style (contents/config/main.xml): novrin, violet, emerald or ember.
+    readonly property string colourStyle: Plasmoid.configuration.colourStyle || "novrin"
 
     Plasmoid.icon: vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"
     Plasmoid.status: blocked ? PlasmaCore.Types.NeedsAttentionStatus : PlasmaCore.Types.ActiveStatus
@@ -75,6 +77,7 @@ PlasmoidItem {
     // The only ways a command is run: the wrapper vpn, and opening the window.
     function vpn(args, done) { run(["novrin-vpn"].concat(args), done); }
     // The popup's Open Novrin VPN button: the same plasmoid in its own window.
+    function setColourStyle(name) { Plasmoid.configuration.colourStyle = name; }
     function openWindow() { run(["plasmawindowed", "org.novrin.vpn"], () => {}); }
 
     P5Support.DataSource {

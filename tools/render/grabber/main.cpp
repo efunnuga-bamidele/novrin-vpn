@@ -10,6 +10,7 @@
 // tray popup (Horizontal form factor, expanded), sized to its own height when --size gives H=0.
 // --tab N presses Tab N times before the grab, as a keyboard would, to show the focused control's ring.
 // --add-device NAME calls main.qml's addDevice(NAME), as the name prompt's button does (the QR sheet).
+// --colour-style NAME is the plasmoid's colourStyle configuration entry (contents/config/main.xml).
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
@@ -21,6 +22,7 @@
 #include <QQmlEngine>
 #include <QQmlListProperty>
 #include <QQmlProperty>
+#include <QQmlPropertyMap>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTimer>
@@ -35,6 +37,7 @@ class PlasmoidAttached : public QObject
     Q_PROPERTY(QString icon MEMBER m_icon NOTIFY iconChanged)
     Q_PROPERTY(int status MEMBER m_status NOTIFY statusChanged)
     Q_PROPERTY(QQmlListProperty<QObject> contextualActions READ contextualActions)
+    Q_PROPERTY(QQmlPropertyMap *configuration READ configuration CONSTANT)
 public:
     static PlasmoidAttached *instance()
     {
@@ -44,6 +47,8 @@ public:
     int formFactor() const { return m_formFactor; }
     void setFormFactor(int f) { m_formFactor = f; }
     QQmlListProperty<QObject> contextualActions() { return QQmlListProperty<QObject>(this, &m_actions); }
+    // Plasmoid.configuration: the entries of contents/config/main.xml, at their defaults.
+    QQmlPropertyMap *configuration() { return &m_config; }
 Q_SIGNALS:
     void iconChanged();
     void statusChanged();
@@ -54,6 +59,7 @@ private:
     QString m_icon;
     int m_status = 0;
     QList<QObject *> m_actions;
+    QQmlPropertyMap m_config;
 };
 
 class PlasmoidStub : public QObject
@@ -164,7 +170,8 @@ int main(int argc, char **argv)
                   {"size", "WxH (popup: H=0 is its own height)", "size", "1120x680"},
                   {"settle", "ms to wait before the grab", "ms", "1500"},
                   {"tab", "Tab presses before the grab", "n", "0"},
-                  {"add-device", "call addDevice(NAME) once loaded", "name"}});
+                  {"add-device", "call addDevice(NAME) once loaded", "name"},
+                  {"colour-style", "the colourStyle configuration entry (not --style: Qt takes that)", "name", "novrin"}});
     p.process(app);
     const QStringList wh = p.value("size").split('x');
     const bool popup = p.value("mode") == "popup";
@@ -178,6 +185,7 @@ int main(int argc, char **argv)
 
     // PlasmaCore.Types.FormFactor: Horizontal 2 (a panel's tray), Application 4 (plasmawindowed).
     PlasmoidAttached::instance()->setFormFactor(popup ? 2 : 4);
+    PlasmoidAttached::instance()->configuration()->insert("colourStyle", p.value("colour-style"));
     const char *uri = "org.kde.plasma.plasmoid";
     qmlRegisterType<PlasmoidItem>(uri, 2, 0, "PlasmoidItem");
     qmlRegisterUncreatableType<PlasmoidStub>(uri, 2, 0, "Plasmoid", "Plasmoid is an attached object");
