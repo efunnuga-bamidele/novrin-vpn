@@ -63,12 +63,28 @@ class MigrationTest {
     }
 
     @Test
-    fun `a Keystore that throws on delete does not stop the rest`() {
+    fun `a Keystore that throws on delete does not stop the rest, and the old key is tried again next start`() {
         oldInstall()
-        Migration(noBackup, cache) { throw java.security.KeyStoreException("x") }.run()
+        var tries = 0
+        val throwing = Migration(noBackup, cache) { tries++; throw java.security.KeyStoreException("x") }
+        throwing.run()
         assertFalse(File(noBackup, Migration.OLD_KEY_FILE).exists())
         assertEquals(LastProfileState(reconnectLast = false), lastProfile())
-        assertTrue(File(noBackup, Migration.MARKER).exists())
+        assertFalse(File(noBackup, Migration.MARKER).exists())
+        throwing.run()
+        assertEquals(2, tries)
+        migration().run()
+        assertEquals(1, keyDeletes)
+        assertEquals(listOf(Migration.MARKER, LastProfileStore.FILE).sorted(), noBackup.list()!!.sorted())
+    }
+
+    @Test
+    fun `a Keystore that always throws on delete is given up on after a bounded number of starts`() {
+        var tries = 0
+        val throwing = Migration(noBackup, cache) { tries++; throw java.security.KeyStoreException("x") }
+        repeat(Migration.MAX_KEY_ATTEMPTS + 2) { throwing.run() }
+        assertEquals(Migration.MAX_KEY_ATTEMPTS, tries)
+        assertEquals(listOf(Migration.MARKER), noBackup.list()!!.toList())
     }
 
     @Test
