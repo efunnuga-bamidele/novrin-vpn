@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.0
+
+- **Gone**: NordVPN and Surfshark. Novrin VPN no longer works with either of them.
+- **New**: Novrin VPN connects to your own Novrin VPN server, your home PC running Novrin Server
+  (WireGuard, reachable through a DuckDNS name and a router port forward).
+  - Import the `.conf` the server made: `novrin-vpn import FILE`. On Android, scan its QR code.
+  - On the server PC itself the app shows "This PC is your VPN server" and an "Add a device"
+    button that shows a QR code (`novrin-vpn server add-device NAME`).
+  - The package now needs `qrencode`.
+- **Kept**: the kill switch (put back at boot), connecting on open Wi-Fi after a captive-portal
+  wait, reconnect to my last profile, the Quick Settings tile and always-on VPN on Android, and
+  IPv6 routed into the tunnel.
+- **Upgrading from 1.x**: the old provider data and connections are removed. The kill switch and
+  open Wi-Fi settings are kept.
+- Coming in the same release: colour styles (Novrin, Violet, Emerald, Ember) and new motion.
+
 ## 1.3.0
 
 - **New look**, on the desktop and on Android: a deep navy window with glass tiles, a large status

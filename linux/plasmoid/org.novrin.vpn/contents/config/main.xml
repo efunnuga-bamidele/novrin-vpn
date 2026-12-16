@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Novrin VPN's own settings, kept by Plasma (Plasmoid.configuration); the VPN itself is the CLI's. -->
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <!-- The colour style: novrin, violet, emerald or ember (kit/Tokens.qml). -->
+    <entry name="colourStyle" type="String">
+      <default>novrin</default>
+    </entry>
+  </group>
+</kcfg>

@@ -1,9 +1,11 @@
-// Novrin VPN: a system tray entry to connect NordVPN or Surfshark (WireGuard configs), pick a
-// location, and set the kill switch, auto-connect on open Wi-Fi and reconnecting to the last
-// country. The work is done by /usr/bin/novrin-vpn, which prints key=value lines (status) or one
-// item per line; this file runs it through the wrapper vpn only, and keeps the results. Status is
-// read once when the plasmoid loads (for the tray icon's colour), when the popup opens, and while
-// it is open every 5 s when connecting, otherwise every 30 s; never while it is closed.
+// Novrin VPN: a system tray entry for "My VPN", the person's own WireGuard server (a home PC with
+// Novrin Server): connect with one of its profiles (imported .conf files), and set the kill switch,
+// auto-connect on open Wi-Fi and reconnecting to the last profile. On the server PC itself
+// (status server_mode=yes) it shows the server and adds devices (a QR code to scan) instead.
+// The work is done by /usr/bin/novrin-vpn, which prints key=value lines (status, server status) or
+// tab-separated lines (profiles); this file runs it through the wrapper vpn only, and keeps the
+// results. Status is read once when the plasmoid loads (for the tray icon's colour), when the popup
+// opens, and while it is open every 5 s when connecting, otherwise every 30 s; never while closed.
 // Opened on its own by `plasmawindowed org.novrin.vpn` (org.novrin.vpn.desktop, or the popup's
 // Open Novrin VPN button, which runs it through openWindow); there it is a full app window.
 // Original Novrin work.
@@ -20,11 +22,10 @@ PlasmoidItem {
     property var vpnStatus: ({})       // novrin-vpn status
     property bool statusRead: false    // an answer has come (even an error)
     property string statusError: ""
-    property var providers: ({})       // novrin-vpn providers: name -> readiness
-    property var countries: []         // novrin-vpn countries nordvpn
-    property var profiles: []          // novrin-vpn countries surfshark
-    property string provider: ""       // the side of the selector shown; "" until chosen
-    property string location: ""       // the chosen country or profile; "" is Fastest (NordVPN)
+    property var profiles: []          // novrin-vpn profiles: { name, endpoint, active }
+    property var server: ({})          // novrin-vpn server status (server PC only)
+    property string deviceQr: ""       // the QR image of the device just added; "" when none is shown
+    property string deviceName: ""
     property string acting: ""         // a command in progress (its name), "" when none
     property string message: ""
     property bool messageOk: true
@@ -37,28 +38,17 @@ PlasmoidItem {
     readonly property string vpnState: acting === "connect" && vpnStatus.state !== "connected" ? "connecting"
         : (vpnStatus.state || "disconnected")
     readonly property bool blocked: vpnState === "disconnected" && vpnStatus.killswitch === "on"
-    // The side shown: the one chosen here, else the one connected, else the last one used when it is
-    // ready (NordVPN signed in, a Surfshark config), else a guess from readiness.
-    readonly property string shownProvider: provider !== "" ? provider
-        : vpnStatus.provider === "nordvpn" || vpnStatus.provider === "surfshark" ? vpnStatus.provider
-        : vpnStatus.last_provider === "nordvpn" && providers.nordvpn === "Ready" ? "nordvpn"
-        : vpnStatus.last_provider === "surfshark" && profiles.length > 0 ? "surfshark"
-        : providers.surfshark === "Ready" && providers.nordvpn !== "Ready" ? "surfshark" : "nordvpn"
-    // Whether Connect can go: NordVPN signed in, or a Surfshark config to connect with. Quick Connect
-    // goes to the last provider (status last_provider), which need not be the one shown.
-    readonly property string connectProvider: quickLast && (vpnStatus.last_provider === "nordvpn" || vpnStatus.last_provider === "surfshark")
-        ? vpnStatus.last_provider : shownProvider
-    readonly property bool canConnect: connectProvider === "nordvpn" ? providers.nordvpn === "Ready"
-        : profiles.length > 0
-    // Quick Connect goes back to the last choice (novrin-vpn connect last) when reconnect_last is on,
-    // a choice is recorded (its label, display only) and nothing has been chosen here.
-    readonly property string lastLabel: vpnStatus.reconnect_last === "on" ? (vpnStatus.last_label || "") : ""
-    readonly property bool quickLast: provider === "" && location === "" && lastLabel !== ""
+    // This PC is the VPN server: no Connect here, Add a device instead.
+    readonly property bool serverMode: vpnStatus.server_mode === "yes"
+    readonly property bool canConnect: !serverMode && profiles.length > 0
+    // The colour style (contents/config/main.xml): novrin, violet, emerald or ember.
+    readonly property string colourStyle: Plasmoid.configuration.colourStyle || "novrin"
 
     Plasmoid.icon: vpnState === "disconnected" ? "network-vpn-disconnected-symbolic" : "network-vpn-symbolic"
     Plasmoid.status: blocked ? PlasmaCore.Types.NeedsAttentionStatus : PlasmaCore.Types.ActiveStatus
     toolTipMainText: i18n("VPN")
-    toolTipSubText: vpnState === "connected" ? i18n("Connected to %1", providerName(vpnStatus.provider))
+    toolTipSubText: serverMode ? i18n("This PC is your VPN server")
+        : vpnState === "connected" ? i18n("Connected to %1", vpnStatus.profile || "")
         : vpnState === "connecting" ? i18n("Connecting…")
         : blocked ? i18n("Not connected. The kill switch is blocking the internet.")
         : i18n("Not connected")
@@ -75,9 +65,6 @@ PlasmoidItem {
         if (killswitch === "on") return Kirigami.Theme.neutralTextColor;
         return Kirigami.Theme.textColor;
     }
-    function providerName(id) {
-        return id === "nordvpn" ? "NordVPN" : id === "surfshark" ? "Surfshark" : "";
-    }
 
     // Single-quote a value for the shell (the executable engine runs a command line).
     function sq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
@@ -90,6 +77,7 @@ PlasmoidItem {
     // The only ways a command is run: the wrapper vpn, and opening the window.
     function vpn(args, done) { run(["novrin-vpn"].concat(args), done); }
     // The popup's Open Novrin VPN button: the same plasmoid in its own window.
+    function setColourStyle(name) { Plasmoid.configuration.colourStyle = name; }
     function openWindow() { run(["plasmawindowed", "org.novrin.vpn"], () => {}); }
 
     P5Support.DataSource {
@@ -113,25 +101,26 @@ PlasmoidItem {
     }
     function lines(text) { return text.split("\n").map(l => l.trim()).filter(l => l !== ""); }
 
+    // A profile line: NAME, host:port, active|inactive (tab-separated).
+    function profileList(text) {
+        return lines(text).map(l => l.split("\t")).filter(f => f[0] !== "")
+            .map(f => ({ name: f[0], endpoint: f[1] || "", active: f[2] === "active" }));
+    }
+    function refreshServer() {
+        vpn(["server", "status"], answer => root.server = answer.code === 0 ? keyValues(answer.stdout) : {});
+    }
+    // Status; the server's status too on the server PC (once status says so).
     function refreshStatus() {
         vpn(["status"], answer => {
             root.statusRead = true;
             root.statusError = answer.code === 0 ? "" : i18n("The VPN status could not be read.");
             root.vpnStatus = answer.code === 0 ? keyValues(answer.stdout) : {};
+            if (root.serverMode) root.refreshServer();
         });
     }
     function refreshAll() {
         refreshStatus();
-        vpn(["providers"], answer => {
-            const out = {};
-            lines(answer.stdout).forEach(l => {
-                const f = l.split("\t");
-                if (f.length >= 2) out[f[0]] = f[1];
-            });
-            root.providers = out;
-        });
-        vpn(["countries", "nordvpn"], answer => root.countries = answer.code === 0 ? lines(answer.stdout) : []);
-        vpn(["countries", "surfshark"], answer => root.profiles = answer.code === 0 ? lines(answer.stdout) : []);
+        vpn(["profiles"], answer => root.profiles = answer.code === 0 ? profileList(answer.stdout) : []);
     }
 
     // After a command: say how it went (a cancelled password prompt is 126/127), then read again.
@@ -153,67 +142,81 @@ PlasmoidItem {
     }
 
     // --- Connection ---
-    function connect() {
-        const which = shownProvider;
-        const country = location;
-        const profile = location !== "" ? location : (profiles[0] || "");
-        if (!act("connect")) return;
-        if (which === "surfshark") vpn(["connect", "surfshark", profile], connectDone);
-        else if (country === "") vpn(["connect", "nordvpn"], connectDone);
-        else vpn(["connect", "nordvpn", country], connectDone);
-    }
-    // Quick Connect (the main Connect button, the popup's switch, the tray menu's Connect): the last
-    // provider and place; otherwise connect(), the chosen or default one.
-    function quickConnect() {
-        if (!quickLast) { connect(); return; }
-        if (!act("connect")) return;
-        vpn(["connect", "last"], connectDone);
-    }
-    function connectDone(answer) {
-        root.acting = "";
-        root.messageOk = answer.code === 0;
-        root.message = answer.code === 0 ? "" : (answer.stderr || i18n("The VPN could not connect."));
-        root.refreshAll();
+    // connect(""): the CLI picks (the last profile, else the only one); connect(name): that profile.
+    function connect(name) {
+        if (serverMode || !act("connect")) return;
+        const done = answer => {
+            root.acting = "";
+            root.messageOk = answer.code === 0;
+            root.message = answer.code === 0 ? "" : (answer.stderr || i18n("The VPN could not connect."));
+            root.refreshAll();
+        };
+        if (name) vpn(["connect", name], done);
+        else vpn(["connect"], done);
     }
     function disconnect() {
         if (!act("disconnect")) return;
         vpn(["disconnect"], finished(i18n("The VPN"), i18n("The VPN is disconnected.")));
     }
-    function openApp(which) {
-        const done = answer => {
-            if (answer.code !== 0) {
-                root.messageOk = false;
-                root.message = answer.stderr || i18n("The app could not be opened.");
-            }
-        };
-        if (which === "surfshark") vpn(["open-app", "surfshark"], done);
-        else vpn(["open-app", "nordvpn"], done);
-    }
 
-    // --- Surfshark configs ---
-    // On success, onImported(file) is called: FullView then asks whether to delete the download.
+    // --- Profiles ---
+    // On success, onImported(file) is called: FullView then asks whether to delete the original file.
     signal imported(string file)
     function importConfig(file) {
         if (!act("import")) return;
-        vpn(["surfshark", "import", file], answer => {
+        vpn(["import", file], answer => {
             root.acting = "";
             root.messageOk = answer.code === 0;
-            root.message = answer.code === 0 ? i18n("The Surfshark config was added.")
-                : (answer.stderr || i18n("The Surfshark config could not be added."));
+            root.message = answer.code === 0 ? (answer.stdout.trim() || i18n("The profile was added."))
+                : (answer.stderr || i18n("The profile could not be added."));
             root.refreshAll();
             if (answer.code === 0) root.imported(file);
         });
     }
-    // Called only from the "Delete the downloaded file?" dialog in FullView.
+    // Called only from the "Delete the original file?" dialog in FullView.
     function forgetFile(file) {
         if (!act("forget-file")) return;
-        vpn(["surfshark", "forget-file", file], finished(i18n("The downloaded file"), i18n("The downloaded file was deleted.")));
+        vpn(["forget-file", file], finished(i18n("The original file"), i18n("The original file was deleted.")));
     }
     // Called only from the remove confirmation dialog in FullView.
-    function removeProfile(profile) {
+    function removeProfile(name) {
         if (!act("remove")) return;
-        if (location === profile) location = "";
-        vpn(["surfshark", "remove", profile], finished(i18n("The Surfshark location"), i18n("%1 was removed.", profile)));
+        vpn(["remove", name], finished(i18n("The profile"), i18n("%1 was removed.", name)));
+    }
+
+    // --- Server PC: devices ---
+    // add-device asks for the password (polkit) and prints conf=PATH and qr=PATH; the QR image
+    // holds the device's private key, so forgetQr() deletes it once it has been scanned (Done).
+    function addDevice(name) {
+        if (!act("add-device")) return;
+        vpn(["server", "add-device", name], answer => {
+            root.acting = "";
+            const out = keyValues(answer.stdout);
+            root.messageOk = answer.code === 0 && (out.qr || "") !== "";
+            root.message = root.messageOk ? ""
+                : answer.code === 126 || answer.code === 127 ? i18n("The device was not added: permission was not given.")
+                : deviceError(answer.stderr, name);
+            root.deviceName = root.messageOk ? name : "";
+            root.deviceQr = root.messageOk ? out.qr : "";
+            root.refreshServer();
+        });
+    }
+    // add-device's one stderr line, in plain words.
+    function deviceError(err, name) {
+        if (/not enabled/.test(err)) return i18n("The VPN server is turned off on this PC, so no device can be added.");
+        if (/exists/.test(err)) return i18n("A device called %1 already exists. Pick another name.", name);
+        if (/invalid name/.test(err)) return i18n("That name cannot be used. Use letters, numbers, dots, dashes and underscores, up to 32.");
+        return err.replace(/^novrin-vpn: /, "") || i18n("The device could not be added.");
+    }
+    function forgetQr() {
+        root.deviceQr = "";
+        root.deviceName = "";
+        vpn(["server", "forget-qr"], answer => {
+            if (answer.code !== 0) {
+                root.messageOk = false;
+                root.message = answer.stderr || i18n("The QR code could not be deleted.");
+            }
+        });
     }
 
     // --- Kill switch, auto-connect, reconnect ---
@@ -233,8 +236,8 @@ PlasmoidItem {
     }
     function setReconnectLast(on) {
         if (!act("reconnect-last")) return;
-        const done = finished(i18n("Reconnect to my last country"), on ? i18n("Connect will go back to your last country.")
-                                                                    : i18n("Connect will use the place chosen here, or the fastest server."));
+        const done = finished(i18n("Reconnect to my last profile"), on ? i18n("Connect will go back to your last profile.")
+                                                                    : i18n("Connect will use the profile you pick."));
         if (on) vpn(["reconnect-last", "on"], done);
         else vpn(["reconnect-last", "off"], done);
     }
@@ -251,8 +254,8 @@ PlasmoidItem {
 
     // The tray icon's right-click menu (the tray builds it from these, after emitting
     // contextualActionsAboutToShow): open the window, Connect or Disconnect, and the kill switch.
-    // Connect goes where the view's Connect goes (quickConnect(): the last choice, else the chosen or
-    // default provider and place).
+    // Connect goes where the view's Connect goes (connect(""): the CLI picks the profile); it is
+    // hidden on the server PC, which does not connect to itself.
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
             text: i18n("Open Novrin VPN")
@@ -262,8 +265,9 @@ PlasmoidItem {
         PlasmaCore.Action {
             text: root.vpnState === "disconnected" ? i18n("Connect") : i18n("Disconnect")
             icon.name: root.vpnState === "disconnected" ? "network-connect-symbolic" : "network-disconnect-symbolic"
+            visible: !root.serverMode
             enabled: root.acting === "" && root.statusError === "" && (root.vpnState !== "disconnected" || root.canConnect)
-            onTriggered: root.vpnState === "disconnected" ? root.quickConnect() : root.disconnect()
+            onTriggered: root.vpnState === "disconnected" ? root.connect("") : root.disconnect()
         },
         PlasmaCore.Action {
             text: root.vpnStatus.killswitch === "on" ? i18n("Kill switch: On") : i18n("Kill switch: Off")
@@ -274,7 +278,7 @@ PlasmoidItem {
             onTriggered: root.setKillswitch(root.vpnStatus.killswitch !== "on")
         }
     ]
-    // Read what the popup reads when it opens, so Connect knows the provider and its places;
+    // Read what the popup reads when it opens, so Connect knows the profiles;
     // the items update when the answers come.
     Connections {
         target: Plasmoid

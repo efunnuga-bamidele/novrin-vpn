@@ -1,12 +1,15 @@
 // The Novrin VPN view, drawn with the Novrin kit in ./kit (one Tokens instance, passed to each
-// component). In its own window (plasmawindowed) it is an app: a slim rail (Home, Locations,
-// Settings), the hero card, six tiles and the round Connect button; Locations, Providers and
-// Settings open as a sheet over a scrim. In the tray popup it is compact: a status dot and line,
-// Connect or Disconnect, and Open Novrin VPN. Deleting a downloaded Surfshark config and removing
-// a Surfshark location each start only from their confirmation dialogs at the end of this file.
+// component). In its own window (plasmawindowed) it is an app: a slim rail (Home, Profiles,
+// Settings), the hero card, four tiles and the round Connect button; Profiles and Settings open as
+// a sheet over a scrim. On the server PC (status server_mode=yes) Home shows the server instead,
+// and the round button adds a device: a name, the password, then its QR code in a sheet until Done.
+// In the tray popup it is compact: a status dot and line, Connect or Disconnect, and Open Novrin VPN.
+// Deleting an imported file's original, removing a profile and adding a device each start only from
+// their dialogs at the end of this file.
 // Original Novrin work.
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as QQC2
 import QtQuick.Templates as T
 import QtQuick.Dialogs as QtDialogs
 import org.kde.kirigami as Kirigami
@@ -16,26 +19,27 @@ Item {
     id: view
     property var store
 
-    readonly property Kit.Tokens tokens: Kit.Tokens {}
+    // The colour style is the plasmoid's colourStyle entry (Settings → Colour style).
+    readonly property Kit.Tokens tokens: Kit.Tokens { style: view.store.colourStyle }
     readonly property bool appMode: store.windowed && width >= 720
     readonly property bool busy: store.acting !== ""
     readonly property var st: store.vpnStatus
+    readonly property var srv: store.server
+    readonly property bool serverMode: store.serverMode
     readonly property bool connected: store.vpnState === "connected"
     readonly property bool connecting: store.vpnState === "connecting"
-    readonly property string chosen: store.shownProvider
-    readonly property string readiness: store.providers[chosen] || ""
     readonly property bool canConnect: store.canConnect
-    // Quick Connect's word: where it goes back to, when it goes back to the last choice.
-    readonly property string connectText: view.store.quickLast ? i18n("Connect to %1", view.store.lastLabel) : i18n("Connect")
-    // The round button says "Connect to <place>" only when that fits its label (hero.labelFits); else "Connect".
-    readonly property string heroConnectText: hero.labelFits ? connectText : i18n("Connect")
-    // 0 Home, 1 Locations, 2 Providers, 3 Settings; the last three are sheets over Home.
+    readonly property bool noProfiles: store.statusRead && !serverMode && store.profiles.length === 0
+    readonly property string emptyText: i18n("Add your home server: on your Novrin Server PC open Novrin VPN → Add a device, or import the .conf file it made.")
+    // 0 Home, 1 Profiles, 2 Settings; the last two are sheets over Home.
     property int page: 0
+    // The hero is the focus (it grows, the tiles tighten) while connecting, connected or picking a profile.
+    readonly property bool heroFocus: connected || connecting || page === 1
     // The clock of "connected for mm:ss": a second hand while connected and shown; no command runs.
     property double clock: Date.now()
     // Shown: visible, in a window that is shown and not minimised. The kit's endless animations and
-    // the clock run only then; the window reads everything again each time it is shown again (a
-    // NordVPN sign-in done in its own app shows up). The popup reads when it opens (main.qml).
+    // the clock run only then; the window reads everything again each time it is shown again. The
+    // popup reads when it opens (main.qml).
     readonly property bool live: view.visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
     onLiveChanged: if (view.live && view.store.windowed) view.store.refreshAll()
 
@@ -54,8 +58,14 @@ Item {
     // Escape closes an open sheet; not while a dialog is over it (Escape is the dialog's then).
     Shortcut {
         sequence: "Escape"
-        enabled: view.appMode && view.page !== 0 && !confirmForget.visible && !confirmRemove.visible
+        enabled: view.appMode && view.page !== 0 && view.store.deviceQr === "" && !confirmForget.visible && !confirmRemove.visible && !deviceNamePrompt.visible
         onActivated: view.page = 0
+    }
+    // The QR sheet: Escape is Done (the QR file is deleted).
+    Shortcut {
+        sequence: "Escape"
+        enabled: view.appMode && view.store.deviceQr !== ""
+        onActivated: view.store.forgetQr()
     }
     Timer {
         interval: 1000
@@ -65,30 +75,15 @@ Item {
     }
 
     function img(name) { return Qt.resolvedUrl("../images/" + name + ".svg"); }
-    function place(name) { return name.replace(/_/g, " "); }
-    // Surfshark's list locations are "Country – City"; anything else is a profile added by hand.
-    function isListLocation(name) { return name.indexOf(" – ") >= 0; }
-    function countryOf(name) { return isListLocation(name) ? name.slice(0, name.indexOf(" – ")) : name; }
-    function cityOf(name) { return isListLocation(name) ? name.slice(name.indexOf(" – ") + 3) : ""; }
-    // "Country, City" for a list location, else the name as it is.
-    function placeLabel(name) { return isListLocation(name) ? countryOf(name) + ", " + cityOf(name) : place(name); }
-    // The chosen location, before connecting.
-    function chosenPlace() {
-        if (chosen === "surfshark") return store.location || store.profiles[0] || "";
-        return store.location;
+    // The host of host:port (an IPv6 host comes in brackets).
+    function host(endpoint) {
+        const v6 = (endpoint || "").match(/^\[(.*)\](:\d+)?$/);
+        return v6 ? v6[1] : (endpoint || "").replace(/:\d+$/, "");
     }
-    // Where the connection goes (connected or connecting) or would go (off).
-    function targetPlace() {
-        if (connected || connecting) return st.server ? placeLabel(st.server) : place(st.country || "");
-        if (store.quickLast) return placeLabel(store.lastLabel);
-        const where = chosenPlace();
-        if (where !== "") return placeLabel(where);
-        return chosen === "nordvpn" ? i18n("Fastest") : i18n("No location yet");
-    }
-    function targetCountry() { return place(st.country || "") || countryOf(st.server || ""); }
-    function protocol() {
-        if (st.protocol) return st.protocol;
-        return (st.provider || chosen) === "surfshark" ? "WireGuard" : store.providerName(st.provider || chosen);
+    // The profile Connect would use: the last one, else the first.
+    function nextProfile() {
+        const names = store.profiles.map(p => p.name);
+        return names.indexOf(st.last_profile || "") >= 0 ? st.last_profile : (names[0] || "");
     }
     function elapsed() {
         const since = parseInt(st.since || "", 10);
@@ -101,36 +96,34 @@ Item {
     function caption() {
         if (!store.statusRead) return i18n("Checking…");
         if (store.statusError !== "") return i18n("Status not available");
-        if (connected) return i18n("Connected · %1", targetPlace());
+        if (serverMode) return i18n("This PC is your VPN server");
+        if (connected) return i18n("Connected · %1", st.profile || "");
         if (connecting) return i18n("Connecting…");
+        if (noProfiles) return i18n("No server added yet");
         return i18n("Not connected");
     }
-    // Why Connect cannot be pressed, or what stands in the way; "" when nothing does.
+    // Why Connect cannot be pressed; "" when nothing stands in the way.
     function hint() {
         if (store.statusError !== "") return i18n("The VPN service is not available right now, so the connection cannot be checked or changed.");
-        if (store.vpnState !== "disconnected" || canConnect) return "";
-        if (chosen === "nordvpn") {
-            if (view.readiness === "Sign in needed") return i18n("Sign in to NordVPN in its app, then come back here.");
-            if (readiness === "Not installed") return i18n("NordVPN is not installed on this computer. Add a Surfshark config in Providers to connect with Surfshark instead.");
-            return "";
-        }
-        if (view.readiness === "Add a config") return i18n("Add a WireGuard config from your Surfshark account to connect from here.");
-        if (readiness === "App only") return i18n("Connect with the Surfshark app, or add a WireGuard config to connect from here.");
-        return i18n("No Surfshark locations yet. Add a config in Providers.");
+        if (noProfiles) return emptyText;
+        return "";
     }
-    // The marked row of Locations: while connected or connecting on the provider shown, the live
-    // server (Surfshark: the profile; NordVPN: the country); else the place chosen here, none by default.
-    function isMarked(name) {
-        if ((connected || connecting) && st.provider === chosen)
-            return chosen === "surfshark" ? name === st.server : name !== "" && place(name) === place(st.country || "");
-        return store.location !== "" && name === store.location;
+    // The server's public name, or why devices can only connect at home.
+    function serverReach() {
+        if (srv.enabled !== "yes") return i18n("The VPN server is turned off on this PC.");
+        return (srv.endpoint || "") !== "" ? i18n("Devices reach it at %1", srv.endpoint)
+            : i18n("No public name set — devices can only connect at home");
     }
+    function devicesText() { return i18np("%1 device", "%1 devices", parseInt(srv.devices || "0", 10) || 0); }
     function toggleConnection() {
-        if (store.vpnState === "disconnected") store.quickConnect();
+        if (store.vpnState === "disconnected") store.connect("");
         else store.disconnect();
     }
-    function readinessKind(state) { return state === "Ready" ? "ok" : state === "" ? "unknown" : "attn"; }
-    function useProvider(which) { view.store.provider = which; view.store.location = ""; }
+    function askDeviceName() {
+        deviceField.text = "";
+        deviceNamePrompt.open();
+        deviceField.forceActiveFocus();
+    }
 
     // --- Pieces ------------------------------------------------------------------------------
     component Line: Text {
@@ -146,6 +139,47 @@ Item {
         elide: Text.ElideNone
     }
     // A rounded button: the accent gradient when primary, glass otherwise.
+    // A colour style's swatch (Settings): its accent; the chosen one sits on the style's selected fill.
+    component Swatch: T.AbstractButton {
+        id: swatch
+        property string styleName
+        readonly property bool selected: view.tokens.style === styleName
+        implicitWidth: view.tokens.tapTarget + 4
+        implicitHeight: implicitWidth
+        focusPolicy: Qt.StrongFocus
+        hoverEnabled: true
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: text
+        Accessible.checkable: true
+        Accessible.checked: selected
+        Keys.onReturnPressed: swatch.clicked()
+        Keys.onEnterPressed: swatch.clicked()
+        onClicked: view.store.setColourStyle(styleName)
+        background: Rectangle {
+            radius: view.tokens.radiusButton
+            color: swatch.selected ? view.tokens.selectedFill : swatch.hovered ? view.tokens.chipFill : view.tokens.transparent
+            border.width: swatch.visualFocus ? 2 : swatch.selected ? 1 : 0
+            border.color: swatch.visualFocus ? view.tokens.focusRing : view.tokens.chipBorder
+            Kit.Fill {
+                anchors.centerIn: parent
+                width: 26
+                height: 26
+                radius: 13
+                angle: 135
+                colors: view.tokens.styles[swatch.styleName].accent
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: 32
+                height: 32
+                radius: 16
+                visible: swatch.selected
+                color: view.tokens.transparent
+                border.width: 2
+                border.color: view.tokens.white
+            }
+        }
+    }
     component PillButton: T.AbstractButton {
         id: pill
         property bool primary: false
@@ -332,8 +366,11 @@ Item {
         }
     }
     // A sheet over Home: a scrim (a click on it closes), a 480-wide panel with a title and a close cross.
+    // Closing asks closeRequested(): back to Home, and whatever the sheet adds.
     component Sheet: Item {
         id: sheet
+        signal closeRequested()
+        onCloseRequested: view.page = 0
         property string title
         property bool open
         property real bodyHeight: 512
@@ -346,7 +383,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             color: view.tokens.scrim
-            MouseArea { anchors.fill: parent; onClicked: view.page = 0 }
+            MouseArea { anchors.fill: parent; onClicked: sheet.closeRequested() }
         }
         Item {
             id: panel
@@ -389,7 +426,7 @@ Item {
                 Accessible.name: i18n("Close")
                 Keys.onReturnPressed: closeButton.clicked()
                 Keys.onEnterPressed: closeButton.clicked()
-                onClicked: view.page = 0
+                onClicked: sheet.closeRequested()
                 background: Rectangle {
                     radius: view.tokens.radiusButton
                     color: closeButton.hovered ? view.tokens.chipFill : view.tokens.transparent
@@ -436,12 +473,13 @@ Item {
                 Kit.StatusDot {
                     tokens: view.tokens
                     size: 10
-                    status: view.connected ? "ok" : view.connecting ? "connecting"
+                    status: view.connected || (view.serverMode && view.srv.enabled === "yes") ? "ok"
+                        : view.connecting ? "connecting"
                         : view.store.blocked || view.store.statusError !== "" ? "attn" : "off"
                     pulse: view.connecting
                     live: view.live
                 }
-                // The state, then where it goes, then (connected) the tunnel and how long.
+                // The state, then the profile and its exit (or the server), then (connected) how long.
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
@@ -455,22 +493,23 @@ Item {
                         Layout.fillWidth: true
                         visible: text !== ""
                         text: !view.store.statusRead || view.store.statusError !== "" ? ""
-                            : view.connected || view.connecting ? view.targetPlace()
-                            : i18n("Selected: %1", view.targetPlace())
+                            : view.serverMode ? view.devicesText()
+                            : view.connected || view.connecting ? i18n("%1 · exit %2", view.st.profile || "", view.host(view.st.endpoint))
+                            : view.nextProfile() !== "" ? i18n("Profile: %1", view.nextProfile()) : ""
                         color: view.tokens.textSecondary
                     }
                     Line {
                         Layout.fillWidth: true
                         visible: view.connected
-                        text: view.protocol() + " · " + view.elapsed()
+                        text: i18n("WireGuard · %1", view.elapsed())
                         color: view.tokens.textTertiary
                         font.pixelSize: view.tokens.typeCaption
                     }
                 }
                 PillButton {
+                    visible: !view.serverMode
                     primary: view.store.vpnState === "disconnected"
                     text: view.store.vpnState === "disconnected" ? i18n("Connect") : i18n("Disconnect")
-                    Accessible.name: view.connected ? i18n("Disconnect") : view.connectText
                     enabled: !view.busy && (view.store.vpnState !== "disconnected" || view.canConnect)
                     onClicked: view.toggleConnection()
                 }
@@ -478,7 +517,8 @@ Item {
             Note {
                 Layout.fillWidth: true
                 visible: text !== ""
-                text: view.store.blocked ? i18n("The kill switch is blocking the internet until the VPN connects.") : view.hint()
+                text: view.serverMode ? view.serverReach()
+                    : view.store.blocked ? i18n("The kill switch is blocking the internet until the VPN connects.") : view.hint()
             }
             Message { Layout.fillWidth: true }
             PillButton {
@@ -499,7 +539,7 @@ Item {
         visible: view.appMode
         Kit.NovrinBackdrop { anchors.fill: parent; tokens: view.tokens; live: view.live; animated: view.appMode }
 
-        // --- Rail: the app's icon, then Home, Locations and Settings; Refresh at the bottom ----
+        // --- Rail: the app's icon, then Home, Profiles and Settings; Refresh at the bottom -----
         Item {
             id: rail
             width: 64
@@ -528,19 +568,19 @@ Item {
                 spacing: view.tokens.space2
                 Repeater {
                     model: [{ page: 0, title: i18n("Home"), icon: "go-home" },
-                            { page: 1, title: i18n("Locations"), icon: "globe" },
-                            { page: 3, title: i18n("Settings"), icon: "configure" }]
+                            { page: 1, title: i18n("Profiles"), icon: "view-list-details" },
+                            { page: 2, title: i18n("Settings"), icon: "configure" }]
                     delegate: RailButton {
                         required property var modelData
                         width: rail.width
                         text: modelData.title
                         icon.name: modelData.icon
-                        selected: view.page === modelData.page || (view.page === 2 && modelData.page === 3)
+                        selected: view.page === modelData.page
                         onClicked: view.page = modelData.page
                     }
                 }
             }
-            // Reads everything again: status, providers (a NordVPN sign-in done in its app) and places.
+            // Reads everything again: status, profiles and, on the server PC, the server.
             RailButton {
                 y: rail.height - height - view.tokens.space5
                 width: rail.width
@@ -557,7 +597,9 @@ Item {
             width: parent.width - rail.width
             height: parent.height
             readonly property real gutter: view.tokens.gutter
-            readonly property real gap: view.tokens.tileGap
+            property real gap: view.heroFocus ? view.tokens.tileGapTight : view.tokens.tileGap
+            // Layout moves: the §9 spring.
+            Behavior on gap { NumberAnimation { duration: view.tokens.durationLayout; easing.type: view.tokens.easeSpring; easing.overshoot: view.tokens.springOvershoot } }
 
             Kit.HeroCard {
                 id: heroCard
@@ -565,24 +607,29 @@ Item {
                 x: home.gutter
                 y: home.gutter
                 width: home.width - 2 * home.gutter
-                height: view.tokens.heroHeight
+                height: view.tokens.heroHeight + (view.heroFocus ? view.tokens.heroGrow : 0)
+                Behavior on height { NumberAnimation { duration: view.tokens.durationLayout; easing.type: view.tokens.easeSpring; easing.overshoot: view.tokens.springOvershoot } }
                 tokens: view.tokens
                 mode: view.connected ? "connected" : view.connecting ? "connecting" : "off"
-                overline: view.connected ? i18n("Connected") : view.connecting ? i18n("Connecting") : i18n("Off")
+                overline: view.serverMode ? i18n("Server") : view.connected ? i18n("Connected") : view.connecting ? i18n("Connecting") : i18n("Off")
                 headline: view.caption()
-                subline: view.connected ? i18n("Traffic goes through %1", view.targetCountry())
-                    : view.connecting ? view.targetPlace()
-                    : view.store.statusError !== "" ? "" : i18n("Selected: %1", view.targetPlace())
-                detail: view.connected ? i18n("%1 · connected for %2", view.protocol(), view.elapsed())
+                // The hint (long) goes in the subline, which wraps; the detail line does not.
+                subline: !view.store.statusRead ? ""
+                    : view.hint() !== "" ? view.hint()
+                    : view.serverMode ? view.serverReach()
+                    : view.connected || view.connecting ? i18n("Exit: %1", view.host(view.st.endpoint))
+                    : view.nextProfile() !== "" ? i18n("Profile: %1", view.nextProfile()) : ""
+                detail: view.serverMode ? (view.srv.enabled === "yes" ? i18n("%1 · added with Add a device", view.devicesText()) : "")
+                    : view.connected ? i18n("WireGuard · connected for %1", view.elapsed())
                     : view.connecting ? ""
                     : view.store.blocked ? i18n("The kill switch is blocking the internet until the VPN connects.")
-                    : view.hint()
+                    : ""
                 // While connecting: the two steps, the first done once the service says it is connecting.
                 Column {
                     visible: view.connecting
                     spacing: view.tokens.space2
                     Repeater {
-                        model: [i18n("Finding the server"), i18n("Starting the tunnel")]
+                        model: [i18n("Reaching your server"), i18n("Starting the tunnel")]
                         delegate: Rectangle {
                             id: step
                             required property string modelData
@@ -612,72 +659,31 @@ Item {
                 }
             }
 
-            // Tiles: 3 columns, 2 rows: "loc loc key / rec kill nord".
+            // Tiles, 2 by 2: "profiles kill / auto reconnect"; on the server PC one row of three.
             Item {
                 id: tiles
                 x: home.gutter
                 y: heroCard.y + heroCard.height + home.gap
                 width: home.width - 2 * home.gutter
                 height: Math.max(220, actionBar.y - y - view.tokens.space2)
-                readonly property real cell: (width - 2 * home.gap) / 3
+                readonly property real cell: (width - home.gap) / 2
                 readonly property real row: (height - home.gap) / 2
+                visible: !view.serverMode
 
                 Kit.GlassTile {
                     x: 0; y: 0
-                    width: 2 * tiles.cell + home.gap; height: tiles.row
-                    tokens: view.tokens
-                    interactive: true
-                    title: i18n("Location")
-                    emblem: view.img("emblem-location")
-                    status: view.connected || view.connecting ? view.store.providerName(view.st.provider) + (view.st.ip ? " · " + view.st.ip : "")
-                        : view.store.quickLast ? i18n("Your last choice · %1", view.store.providerName(view.store.connectProvider))
-                        : view.chosen === "nordvpn" && view.store.location === "" ? i18n("Server picked automatically")
-                        : view.store.providerName(view.chosen)
-                    onClicked: view.page = 1
-                    Line {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 60
-                        text: view.targetPlace()
-                        font.pixelSize: view.tokens.typeTileValue
-                        font.weight: view.tokens.weightBold
-                    }
-                }
-                Kit.GlassTile {
-                    x: 2 * (tiles.cell + home.gap); y: 0
                     width: tiles.cell; height: tiles.row
                     tokens: view.tokens
                     interactive: true
-                    title: i18n("Surfshark key")
+                    title: i18n("Profiles")
                     emblem: view.img("emblem-key")
-                    status: view.store.profiles.length > 0 ? i18n("Imported") : i18n("Not added")
+                    status: view.store.profiles.length > 0 ? i18np("%1 profile", "%1 profiles", view.store.profiles.length) : i18n("None yet")
                     statusKind: view.store.profiles.length > 0 ? "ok" : "attn"
                     statusLarge: true
-                    onClicked: view.page = 2
+                    onClicked: view.page = 1
                 }
                 Kit.GlassTile {
-                    x: 0; y: tiles.row + home.gap
-                    width: tiles.cell; height: tiles.row
-                    tokens: view.tokens
-                    title: i18n("Reconnect to my last country")
-                    emblem: view.img("emblem-refresh")
-                    status: view.st.last_label ? i18n("Last: %1", view.place(view.countryOf(view.st.last_label))) : i18n("Nothing yet")
-                    statusRightMargin: view.tokens.switchWidth + view.tokens.space3
-                    Kit.NovrinSwitch {
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        tokens: view.tokens
-                        Accessible.name: i18n("Reconnect to my last country")
-                        checked: view.st.reconnect_last === "on"
-                        enabled: !view.busy
-                        onToggled: {
-                            const want = checked;
-                            checked = Qt.binding(() => view.st.reconnect_last === "on");
-                            view.store.setReconnectLast(want);
-                        }
-                    }
-                }
-                Kit.GlassTile {
-                    x: tiles.cell + home.gap; y: tiles.row + home.gap
+                    x: tiles.cell + home.gap; y: 0
                     width: tiles.cell; height: tiles.row
                     tokens: view.tokens
                     title: i18n("Kill switch")
@@ -700,15 +706,81 @@ Item {
                     }
                 }
                 Kit.GlassTile {
-                    x: 2 * (tiles.cell + home.gap); y: tiles.row + home.gap
+                    x: 0; y: tiles.row + home.gap
                     width: tiles.cell; height: tiles.row
                     tokens: view.tokens
-                    interactive: true
-                    title: "NordVPN"
-                    emblem: view.img("emblem-external-link")
-                    status: view.store.providers.nordvpn === "Sign in needed" ? i18n("Sign in needed") : i18n("Uses its own app")
-                    statusKind: view.store.providers.nordvpn === "Sign in needed" ? "attn" : ""
-                    onClicked: view.store.openApp("nordvpn")
+                    title: i18n("Auto-connect on open Wi-Fi")
+                    emblem: view.img("emblem-power")
+                    status: i18n("Connects on Wi-Fi without a password")
+                    statusRightMargin: view.tokens.switchWidth + view.tokens.space3
+                    Kit.NovrinSwitch {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        tokens: view.tokens
+                        Accessible.name: i18n("Auto-connect on open Wi-Fi")
+                        checked: view.st.autoconnect_untrusted === "on"
+                        enabled: !view.busy
+                        onToggled: {
+                            const want = checked;
+                            checked = Qt.binding(() => view.st.autoconnect_untrusted === "on");
+                            view.store.setAutoconnect(want);
+                        }
+                    }
+                }
+                Kit.GlassTile {
+                    x: tiles.cell + home.gap; y: tiles.row + home.gap
+                    width: tiles.cell; height: tiles.row
+                    tokens: view.tokens
+                    title: i18n("Reconnect to my last profile")
+                    emblem: view.img("emblem-refresh")
+                    status: view.st.last_profile ? i18n("Last: %1", view.st.last_profile) : i18n("Nothing yet")
+                    statusRightMargin: view.tokens.switchWidth + view.tokens.space3
+                    Kit.NovrinSwitch {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        tokens: view.tokens
+                        Accessible.name: i18n("Reconnect to my last profile")
+                        checked: view.st.reconnect_last === "on"
+                        enabled: !view.busy
+                        onToggled: {
+                            const want = checked;
+                            checked = Qt.binding(() => view.st.reconnect_last === "on");
+                            view.store.setReconnectLast(want);
+                        }
+                    }
+                }
+            }
+            // The server PC: on or off, its public name, how many devices.
+            Row {
+                x: home.gutter
+                y: tiles.y + (tiles.height - tiles.row) / 2  // one row, centred in the tiles' room
+                spacing: home.gap
+                visible: view.serverMode
+                readonly property real cell: (tiles.width - 2 * home.gap) / 3
+                Kit.GlassTile {
+                    width: parent.cell; height: tiles.row
+                    tokens: view.tokens
+                    title: i18n("VPN server")
+                    emblem: view.img("emblem-power")
+                    status: view.srv.enabled === "yes" ? i18n("On") : view.srv.enabled === "no" ? i18n("Off") : i18n("Checking…")
+                    statusKind: view.srv.enabled === "yes" ? "ok" : view.srv.enabled === "no" ? "attn" : "unknown"
+                    statusLarge: true
+                }
+                Kit.GlassTile {
+                    width: parent.cell; height: tiles.row
+                    tokens: view.tokens
+                    title: i18n("Public name")
+                    emblem: view.img("emblem-location")
+                    status: (view.srv.endpoint || "") !== "" ? view.srv.endpoint : i18n("Not set: home only")
+                    statusKind: (view.srv.endpoint || "") !== "" ? "ok" : "attn"
+                }
+                Kit.GlassTile {
+                    width: parent.cell; height: tiles.row
+                    tokens: view.tokens
+                    title: i18n("Devices")
+                    emblem: view.img("emblem-key")
+                    status: view.devicesText()
+                    statusLarge: true
                 }
             }
 
@@ -723,103 +795,78 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: (parent.width - hero.width) / 2 - 2 * home.gutter
                 }
+                // Connect or Disconnect; on the server PC, Add a device (no Connect there).
                 Kit.RoundAction {
                     id: hero
                     live: view.live
                     anchors.centerIn: parent
                     tokens: view.tokens
-                    mode: view.connected ? "connected" : view.connecting ? "connecting" : "idle"
-                    progress: view.connected ? 1 : view.connecting ? (view.st.state === "connecting" ? 0.62 : 0.3) : 0
-                    text: view.store.vpnState === "disconnected" ? view.heroConnectText : i18n("Disconnect")
-                    // Whether connectText wraps within two lines at the label's width and font.
-                    readonly property bool labelFits: fitProbe.lineCount <= 2 && fitProbe.contentWidth <= fitProbe.width
-                    enabled: !view.busy && (view.store.vpnState !== "disconnected" || view.canConnect)
-                    onClicked: view.toggleConnection()
-                    // The label's twin, unseen and unlimited, to measure connectText.
-                    Text {
-                        id: fitProbe
-                        visible: false
-                        width: view.tokens.roundLabelWidth
-                        wrapMode: Text.WordWrap
-                        text: view.connectText
-                        font.family: view.tokens.fontFamily
-                        font.pixelSize: view.tokens.typeRoundLabel
-                        font.weight: view.tokens.weightBold
-                    }
+                    mode: view.serverMode ? "idle" : view.connected ? "connected" : view.connecting ? "connecting" : "idle"
+                    progress: view.serverMode ? 0 : view.connected ? 1 : view.connecting ? (view.st.state === "connecting" ? 0.62 : 0.3) : 0
+                    text: view.serverMode ? i18n("Add a device") : view.store.vpnState === "disconnected" ? i18n("Connect") : i18n("Disconnect")
+                    enabled: view.serverMode ? !view.busy && view.srv.enabled === "yes"
+                        : !view.busy && (view.store.vpnState !== "disconnected" || view.canConnect)
+                    onClicked: view.serverMode ? view.askDeviceName() : view.toggleConnection()
                 }
             }
         }
 
-        // --- Locations ----------------------------------------------------------------------
+        // --- Profiles -----------------------------------------------------------------------
         Sheet {
-            id: locationsSheet
-            title: i18n("Locations")
+            id: profilesSheet
+            title: i18n("Profiles")
             open: view.page === 1
-            readonly property var shown: {
-                const q = search.text.toLowerCase();
-                const names = view.chosen === "nordvpn" ? view.store.countries : view.store.profiles;
-                const hits = names.filter(c => view.place(c).toLowerCase().includes(q));
-                return view.chosen === "nordvpn" && q === "" ? [""].concat(hits) : hits;  // Fastest: no search
-            }
             RowLayout {
-                id: locationsHead
+                id: profilesHead
                 width: parent.width
                 spacing: view.tokens.space2
-                Kirigami.SearchField {
-                    id: search
+                Note {
                     Layout.fillWidth: true
-                    placeholderText: view.chosen === "surfshark" ? i18n("Search locations") : i18n("Search countries")
+                    text: i18n("Each profile is a .conf file made by your Novrin Server PC.")
                 }
                 PillButton {
-                    text: "NordVPN"
-                    primary: view.chosen === "nordvpn"
+                    text: i18n("Import…")
                     enabled: !view.busy
-                    onClicked: view.useProvider("nordvpn")
-                }
-                PillButton {
-                    text: "Surfshark"
-                    primary: view.chosen === "surfshark"
-                    enabled: !view.busy
-                    onClicked: view.useProvider("surfshark")
+                    onClicked: configPicker.open()
                 }
             }
             Note {
-                y: locationsHead.height + view.tokens.space4
+                y: profilesHead.height + view.tokens.space4
                 width: parent.width
-                visible: locationsSheet.shown.length === 0
-                text: search.text !== "" ? i18n("Nothing matches “%1”.", search.text)
-                    : i18n("No Surfshark locations yet. Add a config in Providers.")
+                visible: view.store.profiles.length === 0
+                text: view.emptyText
             }
             ListView {
-                y: locationsHead.height + view.tokens.space3
+                y: profilesHead.height + view.tokens.space3
                 width: parent.width
                 height: parent.height - y
                 clip: true
                 spacing: 2
-                model: locationsSheet.shown
+                model: view.store.profiles
                 delegate: Rectangle {
                     id: row
-                    required property string modelData
+                    required property var modelData
                     required property int index
-                    readonly property bool current: view.isMarked(modelData)
+                    readonly property bool current: modelData.active && (view.connected || view.connecting)
+                    readonly property bool canPick: !view.busy && !view.serverMode && view.store.vpnState === "disconnected"
+                    function pick() { if (row.canPick) view.store.connect(row.modelData.name); }
                     width: ListView.view.width
-                    height: 44
+                    height: 52
                     radius: view.tokens.radiusRow
                     color: current ? view.tokens.chipFill : rowHover.hovered ? view.tokens.glassBottom : view.tokens.transparent
                     activeFocusOnTab: true
                     Accessible.role: Accessible.ListItem
-                    Accessible.name: rowName.text
+                    Accessible.name: row.current ? i18n("%1, connected", rowName.text) : rowName.text
                     Accessible.selected: row.current
-                    Accessible.onPressAction: view.store.location = row.modelData
+                    Accessible.onPressAction: row.pick()
                     Keys.onPressed: event => {
                         if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             event.accepted = true;
-                            view.store.location = row.modelData;
+                            row.pick();
                         }
                     }
                     onActiveFocusChanged: if (activeFocus) ListView.view.positionViewAtIndex(index, ListView.Contain)
                     HoverHandler { id: rowHover }
-                    TapHandler { onTapped: view.store.location = row.modelData }
                     Rectangle {  // the focus ring, inside the row (the list clips)
                         anchors.fill: parent
                         radius: view.tokens.radiusRow
@@ -837,147 +884,38 @@ Item {
                             tokens: view.tokens
                             status: row.current ? "ok" : "off"
                         }
-                        Line {
-                            id: rowName
-                            Layout.maximumWidth: implicitWidth
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: row.modelData === "" ? i18n("Fastest") : view.place(view.countryOf(row.modelData))
-                            font.weight: row.current ? view.tokens.weightBold : view.tokens.weightSemi
-                        }
-                        Line {
-                            Layout.fillWidth: true
-                            text: row.modelData === "" ? i18n("The quickest server for where you are")
-                                : view.isListLocation(row.modelData) ? view.cityOf(row.modelData)
-                                : view.chosen === "surfshark" ? i18n("Added by hand") : ""
-                            color: view.tokens.textTertiary
+                            spacing: 0
+                            Line {
+                                id: rowName
+                                Layout.fillWidth: true
+                                text: row.modelData.name
+                                font.weight: row.current ? view.tokens.weightBold : view.tokens.weightSemi
+                            }
+                            Line {
+                                Layout.fillWidth: true
+                                text: row.modelData.endpoint
+                                color: view.tokens.textTertiary
+                                font.pixelSize: view.tokens.typeCaption
+                            }
                         }
                         PillButton {
-                            visible: row.current && view.store.vpnState === "disconnected"
+                            visible: row.canPick || view.busy && !row.current && !view.serverMode
                             implicitHeight: 30
                             primary: true
                             text: i18n("Connect")
-                            enabled: !view.busy && view.canConnect
-                            onClicked: view.store.connect()
+                            enabled: row.canPick
+                            onClicked: row.pick()
                         }
                         PillButton {
-                            // Only profiles added by hand can be removed; list locations come from the saved key.
-                            visible: view.chosen === "surfshark" && !view.isListLocation(row.modelData)
                             implicitHeight: 30
                             text: i18n("Remove…")
-                            enabled: !view.busy
+                            enabled: !view.busy && !row.current
                             onClicked: {
-                                confirmRemove.profile = row.modelData;
+                                confirmRemove.profile = row.modelData.name;
                                 confirmRemove.open();
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // --- Providers ----------------------------------------------------------------------
-        Sheet {
-            title: i18n("Providers")
-            open: view.page === 2
-            bodyHeight: providersColumn.implicitHeight
-            Flickable {
-                anchors.fill: parent
-                contentHeight: providersColumn.implicitHeight
-                boundsBehavior: Flickable.StopAtBounds
-                ColumnLayout {
-                    id: providersColumn
-                    width: parent.width
-                    spacing: view.tokens.space4
-                    // NordVPN: signs in and installs through its own app.
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: view.tokens.space2
-                        Line {
-                            Layout.fillWidth: true
-                            text: "NordVPN"
-                            font.pixelSize: view.tokens.typeBody
-                            font.weight: view.tokens.weightBold
-                        }
-                        Kit.StatusDot { tokens: view.tokens; status: view.readinessKind(view.store.providers.nordvpn || "") }
-                        Line {
-                            text: view.store.providers.nordvpn || i18n("Checking…")
-                            color: view.tokens.textSecondary
-                        }
-                    }
-                    Note {
-                        Layout.fillWidth: true
-                        text: view.store.providers.nordvpn === "Sign in needed" ? i18n("Sign in to NordVPN in its app, then come back here.")
-                            : view.store.providers.nordvpn === "Not installed" ? i18n("NordVPN is not installed on this computer.")
-                            : view.store.providers.nordvpn === "Ready" ? i18n("Signed in. Pick the fastest server or a country in Locations.")
-                            : i18n("NordVPN connects through its own app once you are signed in.")
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: view.tokens.space2
-                        PillButton {
-                            text: i18n("Open NordVPN")
-                            onClicked: view.store.openApp("nordvpn")
-                        }
-                        Item { Layout.fillWidth: true }
-                        PillButton {
-                            primary: view.chosen === "nordvpn"
-                            text: view.chosen === "nordvpn" ? i18n("In use") : i18n("Use NordVPN")
-                            enabled: !view.busy && view.chosen !== "nordvpn"
-                            opacity: primary || enabled ? 1 : 0.45  // In use is a state: not dimmed
-                            onClicked: view.useProvider("nordvpn")
-                        }
-                    }
-                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: view.tokens.hairline }
-                    // Surfshark: WireGuard configs from the Surfshark account, or its own app.
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: view.tokens.space2
-                        Line {
-                            Layout.fillWidth: true
-                            text: "Surfshark"
-                            font.pixelSize: view.tokens.typeBody
-                            font.weight: view.tokens.weightBold
-                        }
-                        Kit.StatusDot { tokens: view.tokens; status: view.readinessKind(view.store.providers.surfshark || "") }
-                        Line {
-                            text: view.store.providers.surfshark || i18n("Checking…")
-                            color: view.tokens.textSecondary
-                        }
-                    }
-                    Note {
-                        Layout.fillWidth: true
-                        text: view.store.providers.surfshark === "App only" ? i18n("Connect with the Surfshark app, or add a WireGuard config to connect from here.")
-                            : i18n("Add one config and every Surfshark location appears in Locations.")
-                    }
-                    Note {
-                        Layout.fillWidth: true
-                        textFormat: Text.StyledText
-                        linkColor: view.tokens.overline
-                        text: "<a href=\"https://my.surfshark.com/vpn/manual-setup/main\">"
-                            + i18n("Get a config from your Surfshark account → Manual setup → WireGuard") + "</a>"
-                        onLinkActivated: link => Qt.openUrlExternally(link)
-                        HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    }
-                    PillButton {
-                        text: i18n("Add Surfshark config…")
-                        enabled: !view.busy
-                        onClicked: configPicker.open()
-                    }
-                    // As NordVPN's: its app at the left, In use (or Use) at the right.
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: view.tokens.space2
-                        PillButton {
-                            text: i18n("Open Surfshark app")
-                            onClicked: view.store.openApp("surfshark")
-                        }
-                        Item { Layout.fillWidth: true }
-                        PillButton {
-                            primary: view.chosen === "surfshark"
-                            text: view.chosen === "surfshark" ? i18n("In use") : i18n("Use Surfshark")
-                            enabled: !view.busy && view.chosen !== "surfshark"
-                            opacity: primary || enabled ? 1 : 0.45  // In use is a state: not dimmed
-                            onClicked: view.useProvider("surfshark")
                         }
                     }
                 }
@@ -987,7 +925,7 @@ Item {
         // --- Settings -----------------------------------------------------------------------
         Sheet {
             title: i18n("Settings")
-            open: view.page === 3
+            open: view.page === 2
             bodyHeight: settingsColumn.implicitHeight
             Flickable {
                 anchors.fill: parent
@@ -996,52 +934,104 @@ Item {
                 Column {
                     id: settingsColumn
                     width: parent.width
-                    // Only what can be changed here; novrin-vpn status reports no tunnel protocol, so none is shown.
+                    // The switches are Home's tiles; here, where the profiles are and what this is.
                     SheetRow {
-                        title: i18n("Auto-connect on open Wi-Fi")
-                        subtitle: i18n("Connects when you join a Wi-Fi network without a password")
-                        Kit.NovrinSwitch {
-                            tokens: view.tokens
-                            Accessible.name: i18n("Auto-connect on open Wi-Fi")
-                            checked: view.st.autoconnect_untrusted === "on"
-                            enabled: !view.busy
-                            onToggled: {
-                                const want = checked;
-                                checked = Qt.binding(() => view.st.autoconnect_untrusted === "on");
-                                view.store.setAutoconnect(want);
+                        title: i18n("Profiles")
+                        subtitle: i18n("Import or remove the files from your server")
+                        PillButton {
+                            text: i18n("Open")
+                            onClicked: view.page = 1
+                        }
+                    }
+                    SheetRow {
+                        id: styleRow
+                        title: i18n("Colour style")
+                        subtitle: styleRow.names[view.tokens.style] || styleRow.names.novrin
+                        readonly property var names: ({ novrin: i18n("Novrin"), violet: i18n("Violet"), emerald: i18n("Emerald"), ember: i18n("Ember") })
+                        Repeater {
+                            model: view.tokens.styleNames
+                            delegate: Swatch {
+                                required property string modelData
+                                styleName: modelData
+                                text: styleRow.names[modelData]
                             }
                         }
                     }
                     SheetRow {
-                        title: i18n("Providers")
-                        subtitle: i18n("NordVPN and Surfshark: sign-in, configs, the one in use")
-                        PillButton {
-                            text: i18n("Open")
-                            onClicked: view.page = 2
-                        }
-                    }
-                    SheetRow {
                         title: i18n("About")
-                        subtitle: i18n("Novrin VPN connects through NordVPN or Surfshark")
+                        subtitle: i18n("Novrin VPN connects you to your own Novrin Server, at home or away")
                     }
+                }
+            }
+        }
+
+        // --- A device just added: its QR code, until Done (which deletes it) -----------------
+        Sheet {
+            title: i18n("Add %1", view.store.deviceName)
+            open: view.store.deviceQr !== ""
+            bodyHeight: qrColumn.implicitHeight
+            onCloseRequested: view.store.forgetQr()
+            ColumnLayout {
+                id: qrColumn
+                width: parent.width
+                spacing: view.tokens.space3
+                Rectangle {  // the code on white, as a phone's camera reads it best
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 280
+                    Layout.preferredHeight: 280
+                    radius: view.tokens.radiusRow
+                    color: view.tokens.white
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: view.tokens.space3
+                        source: view.store.deviceQr !== "" ? "file://" + encodeURI(view.store.deviceQr) : ""
+                        fillMode: Image.PreserveAspectFit
+                        smooth: false
+                        cache: false
+                        Accessible.role: Accessible.Graphic
+                        Accessible.name: i18n("QR code for %1", view.store.deviceName)
+                    }
+                }
+                Line {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: i18n("Scan this with Novrin VPN on your phone")
+                    font.pixelSize: view.tokens.typeBody
+                    font.weight: view.tokens.weightBold
+                }
+                Note {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: i18n("The code holds the device's key, so it is deleted when you press Done.")
+                }
+                Note {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: i18n("The device's setup file stays in ~/.local/share/novrin-server/wireguard/%1.conf. Delete it once the phone has it.", view.store.deviceName)
+                }
+                PillButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    primary: true
+                    text: i18n("Done")
+                    onClicked: view.store.forgetQr()
                 }
             }
         }
     }
 
-    // Picks a downloaded Surfshark WireGuard config.
+    // Picks a profile file (.conf) made by the Novrin Server PC.
     QtDialogs.FileDialog {
         id: configPicker
-        title: i18n("Add Surfshark config")
+        title: i18n("Import a profile")
         nameFilters: [i18n("WireGuard configs (*.conf)")]
         onAccepted: view.store.importConfig(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))
     }
 
-    // The only place a downloaded config is deleted: after a successful import, when the person agrees.
+    // The only place an imported file's original is deleted: after a successful import, when the person agrees.
     Kirigami.PromptDialog {
         id: confirmForget
         property string file: ""
-        title: i18n("Delete the downloaded file?")
+        title: i18n("Delete the original file?")
         subtitle: i18n("It contains your private key.")
         standardButtons: Kirigami.Dialog.NoButton
         customFooterActions: [
@@ -1060,12 +1050,12 @@ Item {
         onAccepted: if (confirmForget.file !== "") view.store.forgetFile(confirmForget.file)
     }
 
-    // The only place a Surfshark location is removed: after the person confirms it.
+    // The only place a profile is removed: after the person confirms it.
     Kirigami.PromptDialog {
         id: confirmRemove
         property string profile: ""
         title: i18n("Remove %1?", confirmRemove.profile)
-        subtitle: i18n("To use this location again, you will need to add its config again.")
+        subtitle: i18n("To use it again, import its file again.")
         standardButtons: Kirigami.Dialog.NoButton
         customFooterActions: [
             Kirigami.Action {
@@ -1081,5 +1071,42 @@ Item {
             }
         ]
         onAccepted: if (confirmRemove.profile !== "") view.store.removeProfile(confirmRemove.profile)
+    }
+
+    // The only place a device is added (server PC): its name, then the password prompt, then its QR code.
+    Kirigami.PromptDialog {
+        id: deviceNamePrompt
+        title: i18n("Add a device")
+        standardButtons: Kirigami.Dialog.NoButton
+        ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+            QQC2.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: i18n("A name you will recognise, like Phone. Letters, numbers, dots, dashes and underscores; up to 32. Your password is asked for next.")
+            }
+            QQC2.TextField {
+                id: deviceField
+                Layout.fillWidth: true
+                placeholderText: i18n("Phone")
+                Accessible.name: i18n("Device name")
+                validator: RegularExpressionValidator { regularExpression: /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/ }
+                onAccepted: if (acceptableInput) deviceNamePrompt.accept()
+            }
+        }
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18n("Cancel")
+                icon.name: "dialog-cancel"
+                onTriggered: deviceNamePrompt.reject()
+            },
+            Kirigami.Action {
+                text: i18n("Make its QR code")
+                icon.name: "list-add"
+                enabled: !view.busy && deviceField.acceptableInput
+                onTriggered: deviceNamePrompt.accept()
+            }
+        ]
+        onAccepted: if (deviceField.acceptableInput) view.store.addDevice(deviceField.text)
     }
 }

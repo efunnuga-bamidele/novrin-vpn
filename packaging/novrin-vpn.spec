@@ -6,7 +6,7 @@
 Name:           novrin-vpn
 Version:        %{pkg_version}
 Release:        1
-Summary:        NordVPN and Surfshark for Novrin, with a kill switch
+Summary:        Connect to your own Novrin VPN server, with a kill switch
 License:        MIT
 URL:            https://github.com/efunnuga-bamidele/novrin-vpn
 Source0:        %{name}-%{version}.tar.gz
@@ -17,7 +17,6 @@ BuildRequires:  systemd-rpm-macros
 # What the command, the root helper, the dispatcher, the boot unit and the widget run.
 Requires:       bash
 Requires:       coreutils
-Requires:       curl
 Requires:       findutils
 Requires:       gawk
 Requires:       glibc-common
@@ -28,19 +27,20 @@ Requires:       plasma-workspace
 Requires:       plasma5support
 Requires:       polkit
 Requires:       python3
+Requires:       qrencode
 Requires:       sed
 Requires:       systemd
 Requires:       util-linux-core
-# Only "novrin-vpn open-app surfshark" uses it, and says so when it is missing. NordVPN is not a
-# dependency: Novrin installs it, and the command reports "Not installed" without it.
-Recommends:     flatpak
 
 %description
-One app for NordVPN and Surfshark on Novrin: a Plasma system tray widget
-that also opens as a window from the Start menu, and the novrin-vpn command
-it runs. A kill switch for Surfshark (firewall rules loaded by a root
-helper behind polkit) is put back at boot, and a NetworkManager dispatcher
-connects the chosen VPN when an open Wi-Fi network comes up.
+One app for your own Novrin VPN server: a Plasma system tray widget that
+also opens as a window from the Start menu, and the novrin-vpn command it
+runs. Import the setup file your server made (WireGuard, reachable through
+a DuckDNS name and a router port forward) and connect. On the server PC
+itself the app shows "This PC is your VPN server" and can add a device with
+a QR code. A kill switch (firewall rules loaded by a root helper behind
+polkit) is put back at boot, and a NetworkManager dispatcher connects your
+profile when an open Wi-Fi network comes up.
 
 %prep
 %setup -q
@@ -67,6 +67,10 @@ done
 
 %post
 %systemd_post novrin-vpn-killswitch.service
+# Upgrading from 1.x: drop the old provider= and target= lines, keep the rest of the file.
+if [ -f /etc/novrin/vpn/autoconnect ]; then
+    sed -i -E '/^[[:space:]]*(provider|target)=/d' /etc/novrin/vpn/autoconnect || :
+fi
 
 %preun
 %systemd_preun novrin-vpn-killswitch.service
@@ -90,10 +94,11 @@ done
 %{_datadir}/icons/hicolor/256x256/apps/org.novrin.vpn.png
 %dir %{plasmoiddir}
 %dir %{plasmoiddir}/contents
+%dir %{plasmoiddir}/contents/config
 %dir %{plasmoiddir}/contents/images
 %dir %{plasmoiddir}/contents/ui
 %dir %{plasmoiddir}/contents/ui/kit
-%{plasmoiddir}/contents/images/emblem-external-link.svg
+%{plasmoiddir}/contents/config/main.xml
 %{plasmoiddir}/contents/images/emblem-key.svg
 %{plasmoiddir}/contents/images/emblem-kill-switch.svg
 %{plasmoiddir}/contents/images/emblem-location.svg
@@ -104,6 +109,7 @@ done
 %{plasmoiddir}/contents/images/globe.svg
 %{plasmoiddir}/contents/ui/FullView.qml
 %{plasmoiddir}/contents/ui/kit/Fill.qml
+%{plasmoiddir}/contents/ui/kit/GlobeEmblem.qml
 %{plasmoiddir}/contents/ui/kit/GlassTile.qml
 %{plasmoiddir}/contents/ui/kit/HeroCard.qml
 %{plasmoiddir}/contents/ui/kit/NovrinBackdrop.qml
@@ -115,6 +121,11 @@ done
 %{plasmoiddir}/metadata.json
 
 %changelog
+* Wed Dec 16 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.0.0-1
+- Connects to your own Novrin VPN server: import the .conf it made, or add a device with a QR code on the server PC
+- Reconnect to my last profile, kill switch and open Wi-Fi connect are kept
+- Upgrading from 1.x removes the old provider data; the kill switch and open Wi-Fi settings stay
+
 * Mon Dec 14 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 1.3.0-1
 - New look for the widget: glass tiles, a status card with a globe, a round Connect button
 - Keyboard reach, a Refresh button, Locations marks the server in use, amber tray icon when blocked

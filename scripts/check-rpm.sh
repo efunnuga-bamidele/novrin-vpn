@@ -25,7 +25,7 @@ echo "== dnf install"
 dnf -y install "./${rpm}"
 
 echo "== commands the package runs"
-for cmd in bash timeout mktemp shred stat awk sed grep find getent curl python3 \
+for cmd in bash timeout mktemp shred stat awk sed grep find getent qrencode python3 \
         nmcli nft pkexec setsid systemctl plasmawindowed; do
     command -v "${cmd}" >/dev/null || { echo "missing after install: ${cmd}" >&2; exit 1; }
 done

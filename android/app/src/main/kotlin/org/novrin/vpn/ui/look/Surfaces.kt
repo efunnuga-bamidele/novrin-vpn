@@ -38,18 +38,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
-/** The phone window backdrop: navy 175deg base, blue glow top-left, teal glow bottom-right. */
-fun Modifier.novrinBackdrop(): Modifier = drawBehind {
-    drawRect(cssLinear(175f, 0f to NovrinColors.Base0, .45f to NovrinColors.Base1, 1f to NovrinColors.Base2))
-    // radial-gradient(520px 440px at 0% 0%, rgba(53,84,209,.55), transparent 65%) on a 390x844 phone.
-    drawRect(EllipseRadial(Offset(0f, 0f), 520f / 390f, 440f / 844f, Color(0x8C3554D1), .65f))
-    // radial-gradient(460px 420px at 100% 100%, rgba(20,184,166,.26), transparent 65%).
-    drawRect(EllipseRadial(Offset(1f, 1f), 460f / 390f, 420f / 844f, Color(0x4214B8A6), .65f))
+/** The phone window backdrop in [p]'s colours: 175deg base, glow top-left, glow bottom-right. */
+fun Modifier.novrinBackdrop(p: StylePalette = NovrinStyle.Novrin.palette): Modifier = drawBehind {
+    drawRect(cssLinear(175f, 0f to p.base[0], .45f to p.base[1], 1f to p.base[2]))
+    // radial-gradient(520px 440px at 0% 0%, glowA, transparent 65%) on a 390x844 phone.
+    drawRect(EllipseRadial(Offset(0f, 0f), 520f / 390f, 440f / 844f, p.glowA, .65f))
+    // radial-gradient(460px 420px at 100% 100%, glowB, transparent 65%).
+    drawRect(EllipseRadial(Offset(1f, 1f), 460f / 390f, 420f / 844f, p.glowB, .65f))
 }
 
 @Composable
 fun Backdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit = {}) {
-    Box(modifier.novrinBackdrop(), content = content)
+    Box(modifier.novrinBackdrop(LocalStyle.current.palette), content = content)
 }
 
 /**
@@ -92,6 +92,8 @@ fun GlassCard(
             .clip(shape)
             .background(fill, shape)
             .border(1.dp, border, shape)
+            // Soft inner highlight along the top edge, as light catching the glass.
+            .border(1.dp, Brush.verticalGradient(0f to Color(0x38FFFFFF), .35f to Color.Transparent), shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(contentPadding),
         content = content,
@@ -139,7 +141,7 @@ fun NovrinSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifi
                 } else Modifier,
             ),
     ) {
-        Box(Modifier.matchParentSize().alpha(x.coerceIn(0f, 1f)).background(NovrinBrushes.SwitchOn, shape))
+        Box(Modifier.matchParentSize().alpha(x.coerceIn(0f, 1f)).background(LocalStyle.current.palette.accentBrush(), shape))
         Box(
             Modifier
                 .align(Alignment.CenterStart)

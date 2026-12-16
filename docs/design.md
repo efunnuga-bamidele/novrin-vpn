@@ -9,8 +9,12 @@ Novrin VPN and Novrin Shield are Novrin's own apps, but today their code is mixe
 (`efunnuga-bamidele/novrin`, public, formerly `aevora_`). The user wants each one to be a product of its own:
 its own repo, its own versions and releases, listed in the Novrin Store beside the other BJTM apps,
 with a version for their phone (POCO X7) and tablet (Galaxy Tab S9 FE). The VPN also gets a feature
-the user needs now: reconnect to the last country they used, not NordVPN's recommended server
-(today this is worked around by hand with `nordvpn set autoconnect on <Country>`).
+the user needs now: reconnect to the last profile they used.
+
+Update, 16 Dec 2026 (2.0): the app no longer works with commercial VPN providers. It connects to
+the user's own Novrin VPN server (their home PC running Novrin Server: WireGuard, a DuckDNS name,
+a router port forward). Sections below that describe the 1.x provider design are kept as history;
+"Novrin VPN 2.0" at the end says what replaced them.
 
 ## Goals
 
@@ -40,7 +44,7 @@ the user needs now: reconnect to the last country they used, not NordVPN's recom
 - The OS image and the app repo both install the same files, or disagree about them.
 - Any VPN key, password or account token shows up in logs, the repo, the catalog or CI output.
 - The Android Shield claims it scans for viruses or protects the device in ways it cannot.
-- Using an unofficial NordVPN API to pull WireGuard credentials into the Android app.
+- Pulling credentials from any account of a commercial provider into the Android app.
 
 ## Constraints
 
@@ -97,8 +101,8 @@ today's `systemctl --global enable`), the ClamAV tmpfiles/timer drop-ins,
 `firewalld/novrin-{home,public}.xml`, `usbguard/IPCAccessControl-wheel`, plasmoid, .desktop,
 fallback icon, plasma update, compat shims.
 
-**Stays in the OS repo** (Novrin's own, not the apps'): the NordVPN install and everything tied to
-it (`novrin-nordvpn-group`, its service and sysusers file, build.sh ~L886-960); the default firewall
+**Stays in the OS repo** (Novrin's own, not the apps'): the old provider install and everything tied
+to it (its group, service and sysusers file, build.sh ~L886-960; removed from the image with 2.0); the default firewall
 zone choice and usbguard daemon settings; the Novrin icon themes and their generator
 (`tools/make-icons.py`, which draws the VPN/Shield status icons in each look's accent); the
 `/etc/aevora` → `/etc/novrin` migration (a rename artefact, removed later with the other compat
@@ -124,14 +128,13 @@ in both plasmoids; each repo keeps its own copy (sharing it is not worth a third
   Fedora release.
 - `Requires:` what the code calls: VPN `bash nftables NetworkManager polkit wireguard-tools`
   (nmcli), `plasma-workspace` (plasmawindowed); Shield `clamav clamav-update clamd firewalld
-  usbguard polkit`. NordVPN is **not** a dependency: it comes from NordVPN's own repo and stays
-  installed by the OS build, and `novrin-vpn` already reports "Not installed" without it.
+  usbguard polkit`. From 2.0 also `qrencode` (the server PC's QR code).
 - Units are enabled through systemd preset files in the RPM (system presets for system units, user
   presets for Shield's user units), so the image gets exactly what it enables today. The only scriptlets
   are the standard %systemd_post/%systemd_preun/%systemd_postun; none edits config the OS owns.
 - Novrin-specific choices stay in the OS build, not the RPM: `firewall-offline-cmd
   --set-default-zone=novrin-home`, usbguard.service left disabled and its daemon.conf edits, the
-  NordVPN install. The OS build's existing assertions (build.sh L507-555 and the VPN ones) stay
+  old provider install. The OS build's existing assertions (build.sh L507-555 and the VPN ones) stay
   and now check the RPM's result.
 - `rpmlint` runs in CI; release.yml also installs the built RPM in a clean Fedora container and
   runs the repo's tests against the installed paths.
@@ -164,30 +167,15 @@ in both plasmoids; each repo keeps its own copy (sharing it is not worth a third
 
 ### VPN feature: reconnect to my last country
 
-Today: `novrin-vpn connect nordvpn` with no country takes NordVPN's fastest server; the app already
-records `last_provider` and `last_target` in `~/.config/novrin/vpn.conf`; NordVPN's own boot
-auto-connect uses whatever was set by hand.
+In 1.x this was per country. From 2.0 it is per profile:
 
-New:
 - Setting `reconnect_last=on|off` in `vpn.conf`, default on; shown as a switch "Reconnect to my last
-  country" in the widget's settings, with `novrin-vpn reconnect-last on|off` on the CLI.
+  profile" in the widget's settings, with `novrin-vpn reconnect-last on|off` on the CLI.
 - **Quick Connect** (the widget's main connect button, and `novrin-vpn connect last`): connects
-  the last provider and target. With nothing recorded, or the setting off, it is today's behaviour
-  (NordVPN fastest).
-- **NordVPN's own auto-connect follows:** after a successful NordVPN connect to a country with the
-  setting on, run `nordvpn set autoconnect on <Country>` (runs as the user via the `nordvpn` group;
-  no root). Only when NordVPN auto-connect is already enabled: the app never turns it on by itself.
-  After a "fastest" connect it is left as it was. A failure to set it is reported as a warning,
-  never undoes the connection.
-- Surfshark: Quick Connect reconnects the last location (the open Wi-Fi dispatcher already uses
-  the last target). There is no Surfshark boot auto-connect to sync.
-- `status` gains `reconnect_last=` and `last_label=` so the widget can label the button
-  ("Connect to United Kingdom"). For NordVPN the label is `last_target`; for Surfshark connects
-  from the location list `last_target` is the shared profile "Surfshark Auto", so the label comes
-  from `surfshark_auto` (the location it was last built for).
-- Tests (in the repo's `tests/`, with the existing fake `nordvpn`): Quick Connect picks the last
-  country; off falls back to fastest; autoconnect is synced only when enabled and only after
-  success; an invalid stored target is refused (same `TARGET_RE`).
+  the last profile used. The open Wi-Fi dispatcher uses the same record.
+- `status` gains `reconnect_last=` and `last_label=` so the widget can label the button.
+- Tests (in the repo's `tests/`): Quick Connect picks the last profile; an invalid stored name is
+  refused.
 
 ### Rename fix: `/etc/aevora` → `/etc/novrin` (OS repo)
 
@@ -209,8 +197,8 @@ Leftovers that can exist: `/etc/aevora/vpn/{autoconnect,killswitch-on}` and
   only touches /etc when the new file already exists, so an off choice made between Release 24
   and the fix leaves no trace and would come back once. Accepted: a root boot script cannot see it
   without reading home folders; the Chuwi's state matches its leftover.
-- `autoconnect` is checked with the dispatcher's own rules (provider nordvpn|surfshark, target
-  matching `TARGET_RE`) before moving; invalid content is logged and left in place.
+- `autoconnect` is checked with the dispatcher's own rules (the profile name matching
+  `TARGET_RE`) before moving; invalid content is logged and left in place.
   `killswitch-on` and `open-wifi-public-off` are empty flag files: moved as they are.
 - Moved files are root-owned 0644; `/etc/aevora` is removed once empty.
 - Tests (temp root, like the existing ones): old files with no new folder are moved; an existing
@@ -228,22 +216,13 @@ never committed). CI builds and tests on every push; a tag builds the signed rel
 layout (list/detail side by side on the tablet).
 
 **Novrin VPN for Android: what it can and cannot be**
-- NordVPN offers no public interface for another app to connect it, choose a country, or read its
-  state, and no supported way to get its WireGuard settings. So for NordVPN the app only opens the
-  official NordVPN app. Doing more would mean an unofficial API and the user's account token:
-  ruled out (anti-goal).
-- Surfshark officially offers WireGuard config files. The Android app is a real VPN for Surfshark:
-  it uses Android's `VpnService` through the WireGuard tunnel library
-  (`com.wireguard.android:tunnel`, Apache-2.0). As on the desktop, one imported config gives the
-  account key, and Surfshark's public server list gives every location, so the user picks a country
-  from a list.
-- Features: import one Surfshark `.conf` (file picker; key stored with Android Keystore-backed
-  encryption, never logged), location list with search, Connect / Disconnect, "Reconnect to my last
-  country" (the same feature: Quick Connect and the app's always-on start use the last location),
-  a Quick Settings tile, and a shortcut to Android's own always-on VPN and "block connections
-  without VPN" (Android's kill switch; an app cannot turn these on itself, it can open the page).
-  A "Open NordVPN" card when NordVPN is installed.
-- Honest limit: if the user only uses NordVPN on the phone, this app adds little beyond a shortcut.
+- It is a real VPN: it uses Android's `VpnService` through the WireGuard tunnel library
+  (`com.wireguard.android:tunnel`, Apache-2.0), connecting to the user's own Novrin VPN server.
+- Features: scan the QR code the server shows, or import its `.conf` (key stored with Android
+  Keystore-backed encryption, never logged), Connect / Disconnect, "Reconnect to my last profile"
+  (Quick Connect and the app's always-on start use it), a Quick Settings tile, IPv6 routed into
+  the tunnel, and a shortcut to Android's own always-on VPN and "block connections without VPN"
+  (Android's kill switch; an app cannot turn these on itself, it can open the page).
 
 **Novrin Shield for Android: a security check-up, not an antivirus**
 - Android does not let an app scan other apps' data or run a system firewall. So Shield on Android
@@ -274,8 +253,7 @@ layout (list/detail side by side on the tablet).
 - Android code lives in each app's repo (`android/`), not in `novrin-android`.
 - Android app IDs `org.novrin.vpn` / `org.novrin.shield`; minSdk 29.
 - RPM pinned by SHA-256 in an OS-repo lock file, not fetched from a dnf repository.
-- NordVPN auto-connect is synced only when it is already enabled.
-- Novrin-specific defaults (default zone, usbguard disabled, NordVPN install and its group) stay in
+- Novrin-specific defaults (default zone, usbguard disabled) stay in
   the OS build.
 - Coloured status icons stay in the OS themes; the apps carry their own app icon (VPN: the shield).
 - The `/etc` rename migration lives in the OS, with the "new folder exists means stale" rule.
@@ -285,3 +263,15 @@ layout (list/detail side by side on the tablet).
 
 The exact spec file, systemd preset names, the filter-repo path list, the widget's switch placement
 and copy, Compose screen structure, test fixtures for the Android checks.
+
+## Novrin VPN 2.0 (16 Dec 2026)
+
+- Scope: your own Novrin VPN server only. Commercial VPN providers are no longer supported.
+- Desktop: `novrin-vpn import FILE` adds the `.conf` the server made. On the server PC the app shows
+  "This PC is your VPN server" and an "Add a device" button that shows a QR code
+  (`novrin-vpn server add-device NAME`, using `qrencode`).
+- Kept: kill switch put back at boot, connect on open Wi-Fi after a captive-portal wait, reconnect
+  to my last profile; on Android the Quick Settings tile, always-on VPN and IPv6 in the tunnel.
+- Upgrading from 1.x: the old provider data and connections are removed; the kill switch and open
+  Wi-Fi settings are kept (the package's `%post` drops `provider=` and `target=` lines from
+  `/etc/novrin/vpn/autoconnect`).

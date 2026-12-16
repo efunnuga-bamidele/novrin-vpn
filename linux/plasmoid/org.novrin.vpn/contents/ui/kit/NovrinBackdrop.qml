@@ -1,6 +1,7 @@
 // Novrin app kit: the window's backdrop in the Novrin look. A navy gradient (165deg) with a blue
-// glow at the top left, a teal one at the bottom right and a faint violet one at the top; with
-// animated, two soft blobs drift slowly (never under reduced motion). Original Novrin work.
+// glow at the top left, a teal one at the bottom right and a faint violet one at the top (in the
+// colour style's hues); with animated, two soft blobs, which drift slowly only with moving too
+// (never under reduced motion or while not live). Original Novrin work.
 import QtQuick
 import QtQuick.Shapes
 
@@ -9,6 +10,7 @@ Item {
 
     property Tokens tokens: Tokens {}
     property bool animated: false
+    property bool moving: false      // the blobs drift (the VPN view: never; only connecting loops)
     property bool live: true         // false while the window is hidden or minimised: nothing loops
 
     clip: true
@@ -91,7 +93,7 @@ Item {
         property real offset: 0
     }
     SequentialAnimation {
-        running: backdrop.live && backdrop.animated && backdrop.visible && !backdrop.tokens.reducedMotion
+        running: backdrop.live && backdrop.animated && backdrop.moving && backdrop.visible && !backdrop.tokens.reducedMotion
         loops: Animation.Infinite
         NumberAnimation {
             target: drift; property: "offset"; from: -40; to: 40

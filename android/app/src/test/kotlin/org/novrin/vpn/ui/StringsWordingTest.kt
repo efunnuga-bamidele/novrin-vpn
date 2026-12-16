@@ -10,9 +10,11 @@ import org.w3c.dom.Element
 /**
  * The app is a VPN client, never a guarantee: these words never appear in its text, not even as
  * an Android setting's name. Whole words, any case ("security" and "unsafely" are other words).
+ * Since 2.0 it connects only to the user's own server, so no provider is named either ("NordVPN",
+ * "Surfshark", any word starting with them), and no network is called "not private".
  */
 class StringsWordingTest {
-    private val banned = Regex("""\b(protected|protection|secure|safe|anonymous|untraceable|military-grade)\b""", RegexOption.IGNORE_CASE)
+    private val banned = Regex("""\b(protected|protection|secure|safe|anonymous|untraceable|military-grade|nord\w*|surfshark\w*|not\s+private)\b""", RegexOption.IGNORE_CASE)
 
     @Test
     fun `strings xml never uses the banned words`() {
