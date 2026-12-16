@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import org.novrin.vpn.core.ServerAddress
 
 /**
  * Resolves a server's host name before the tunnel comes up, on a network that is not a VPN, so it
@@ -17,14 +18,14 @@ import java.util.concurrent.TimeUnit
  */
 object Endpoint {
     /**
-     * The first address the network's resolver gives (IPv4 or IPv6), null when none. Waits up
-     * to [waitSeconds] for a network to come up (always-on at boot).
+     * The server's address ([ServerAddress.pick]: IPv4 first), null when none. Waits up to
+     * [waitSeconds] for a network to come up (always-on at boot).
      */
     fun resolve(context: Context, host: String, waitSeconds: Long): String? {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val network = underlying(cm, waitSeconds) ?: return null
         val addresses = try { network.getAllByName(host) } catch (_: IOException) { return null }
-        return addresses.firstOrNull()?.hostAddress
+        return ServerAddress.pick(addresses.mapNotNull { it.hostAddress })
     }
 
     /**

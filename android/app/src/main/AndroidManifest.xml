@@ -38,6 +38,12 @@
             </intent-filter>
         </activity>
 
+        <!-- zxing's scanner pins itself to sensorLandscape: drop that, leaving the orientation to
+             the phone, so a QR code can be scanned held upright (setOrientationLocked(false)). -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            tools:remove="android:screenOrientation" />
+
         <!-- The WireGuard library's own service is replaced by NovrinVpnService (its subclass), so
              always-on VPN finds exactly one service. -->
         <service

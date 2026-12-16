@@ -32,7 +32,7 @@ enum class NovrinStyle(val palette: StylePalette) {
     Novrin(
         StylePalette(
             base = listOf(Color(0xFF131B4A), Color(0xFF0E1330), Color(0xFF0A0E25)),
-            glowA = Color(0x8C3554D1), glowB = Color(0x4214B8A6),
+            glowA = Color(0x753554D1), glowB = Color(0x4214B8A6),
             accent = listOf(Color(0xFF4A6CF0), Color(0xFF3554D1), Color(0xFF14A89A)),
             glow = Color(0xBF3554D1), selected = Color(0x733554D1),
             emblem = Palette.Brand,
@@ -43,7 +43,7 @@ enum class NovrinStyle(val palette: StylePalette) {
     Violet(
         StylePalette(
             base = listOf(Color(0xFF26124A), Color(0xFF180D33), Color(0xFF100A26)),
-            glowA = Color(0x807C3AED), glowB = Color(0x3DDB2777),
+            glowA = Color(0x667C3AED), glowB = Color(0x3DDB2777),
             accent = listOf(Color(0xFF9D6BFF), Color(0xFF7C3AED), Color(0xFFC026D3)),
             glow = Color(0xBF7C3AED), selected = Color(0x737C3AED),
             emblem = Palette(Color(0xFFE9D5FF), Color(0xFF8B5CF6), Color(0xFF4A1772)),
@@ -54,7 +54,7 @@ enum class NovrinStyle(val palette: StylePalette) {
     Emerald(
         StylePalette(
             base = listOf(Color(0xFF08302B), Color(0xFF062420), Color(0xFF041815)),
-            glowA = Color(0x47059669), glowB = Color(0x420D9488),
+            glowA = Color(0x2E059669), glowB = Color(0x420D9488),
             accent = listOf(Color(0xFF34D399), Color(0xFF059669), Color(0xFF0F766E)),
             glow = Color(0xBF10B981), selected = Color(0x73059669),
             emblem = Palette(Color(0xFFA7F3D0), Color(0xFF10B981), Color(0xFF064E3B)),
@@ -65,7 +65,7 @@ enum class NovrinStyle(val palette: StylePalette) {
     Ember(
         StylePalette(
             base = listOf(Color(0xFF3A1A10), Color(0xFF26110B), Color(0xFF1A0C08)),
-            glowA = Color(0x66EA580C), glowB = Color(0x38F59E0B),
+            glowA = Color(0x3DEA580C), glowB = Color(0x38F59E0B),
             accent = listOf(Color(0xFFFB923C), Color(0xFFEA580C), Color(0xFFD97706)),
             glow = Color(0xBFEA580C), selected = Color(0x73C2410C),
             emblem = Palette(Color(0xFFFED7AA), Color(0xFFF97316), Color(0xFF7C2D12)),
