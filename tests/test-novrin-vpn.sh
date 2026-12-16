@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
 # Acceptance cases for Novrin VPN 2.0: the novrin-vpn command (a client for the user's own WireGuard
 # server), its kill switch root helper, the polkit rule and the boot unit, with stand-ins for nmcli,
-# pkexec, nft, shred, novrin-server and the helper's DNS lookup. The open Wi-Fi dispatcher's cases
-# are skipped (and counted) until the dispatcher reads 2.0's choice (profile=NAME). How the OS image
-# installs them is checked in the OS repository (docs/os-side-checks.md).
+# pkexec, nft, shred, loginctl, runuser, novrin-server, qrencode and the helper's DNS lookup. How the
+# OS image installs them is checked in the OS repository (docs/os-side-checks.md).
 # Usage: bash tests/test-novrin-vpn.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RUNTIME="${HERE}/../linux"
 CLI="${RUNTIME}/bin/novrin-vpn"
 HELPER="${RUNTIME}/libexec/novrin-vpn-killswitch"
+DISPATCHER="${RUNTIME}/networkmanager/61-novrin-vpn-untrusted"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
-pass=0; fail=0; skipped=0
+pass=0; fail=0
 result() {  # result DESCRIPTION STATUS
     if [[ "$2" -eq 0 ]]; then echo "ok   $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); fi
-}
-skip() {  # skip DESCRIPTION REASON: a case that cannot run yet; counted apart, never as passed
-    echo "skip $1 ($2)"; skipped=$((skipped+1))
 }
 mkdir -p "${WORK}/bin" "${WORK}/root" "${WORK}/state" "${WORK}/home" "${WORK}/run" "${WORK}/files"
 LOG="${WORK}/calls.log"
@@ -30,7 +27,11 @@ fake nmcli <<'BODY'
 case "$*" in
     "-t -f NAME,TYPE connection show") cat "${STATE}/nm-profiles" 2>/dev/null ;;
     "-t -f NAME,TYPE,STATE connection show --active") cat "${STATE}/nm-active" 2>/dev/null ;;
+    "-t -f NAME,TYPE connection show --active") cut -d: -f1,2 "${STATE}/nm-active" 2>/dev/null ;;
     "-t -f UUID,TYPE connection show") : ;;
+    "networking connectivity check") cat "${STATE}/nm-connectivity" 2>/dev/null || echo full ;;
+    "-g "*" connection show "*) [[ -f "${STATE}/nm-conn-$5" ]] || exit 10
+        sed -n "s/^$2://p" "${STATE}/nm-conn-$5" ;;
     "connection up id "*) [[ -e "${STATE}/nm-up-fail" ]] && exit 4
         { grep -vF "$4:" "${STATE}/nm-active"; printf '%s:wireguard:activated\n' "$4"; } > "${STATE}/nm-active.new" 2>/dev/null
         mv "${STATE}/nm-active.new" "${STATE}/nm-active" ;;
@@ -64,12 +65,26 @@ fake shred <<'BODY'
 for f; do :; done
 rm -f -- "${f}"
 BODY
+fake loginctl <<'BODY'
+case "$*" in
+    "show-seat seat0 -p ActiveSession --value") cat "${STATE}/seat0" 2>/dev/null ;;
+    "show-session "*" -p Name -p User -p Class") [[ "$2" == "$(cat "${STATE}/seat0")" ]] && cat "${STATE}/session" ;;
+    *) exit 1 ;;
+esac
+BODY
+fake runuser <<'BODY'
+[[ "$1" == -u && "$3" == -- ]] || exit 1
+shift 3; exec "$@"
+BODY
+fake novrin-vpn <<'BODY'
+exec bash "${CLI_SRC}" "$@"
+BODY
 fake lookup <<'BODY'
 [[ -s "${STATE}/lookup-addr" ]] || exit 1
 cat "${STATE}/lookup-addr"
 BODY
 R="${WORK}/root"
-export PATH="${WORK}/bin:${PATH}" CALLS="${LOG}" STATE="${WORK}/state" HELPER_SRC="${HELPER}" \
+export PATH="${WORK}/bin:${PATH}" CALLS="${LOG}" STATE="${WORK}/state" HELPER_SRC="${HELPER}" CLI_SRC="${CLI}" \
     NOVRIN_VPN_TEST_ROOT="${R}" NOVRIN_VPN_TEST_LOOKUP="${WORK}/bin/lookup" \
     HOME="${WORK}/home" XDG_CONFIG_HOME="${WORK}/home/.config" XDG_RUNTIME_DIR="${WORK}/run"
 unset XDG_DATA_HOME XDG_CACHE_HOME
@@ -518,22 +533,152 @@ done
 result "the helper refuses unknown commands and profile names with exit 2, changing nothing" ${all2}
 helper autoconnect clear
 
-# --- open Wi-Fi dispatcher (job A2) -----------------------------------------------------------
-# linux/networkmanager/61-novrin-vpn-untrusted still reads 1.x's provider=nordvpn|surfshark choice,
-# which 2.0's helper no longer writes; its cases come back when it reads profile=NAME.
-why="the dispatcher still reads 1.x's provider= choice"
-for case in "connects the chosen profile (profile=NAME) on open Wi-Fi" "connects on Enhanced Open (OWE) Wi-Fi" \
-    "does nothing on WPA Wi-Fi" "does nothing on a wired network" "ignores events other than up" \
-    "does nothing when a Novrin profile is already up" "refuses a profile name it cannot trust (NAME_RE)" \
-    "does nothing when no choice is saved" "reads one property per nmcli -g call" \
-    "captive portal: no VPN connect while NetworkManager reports portal" "limited connectivity: no VPN connect" \
-    "full connectivity: the VPN connects on up" "portal, then a change to FULL: the VPN connects once" \
-    "a change to FULL without a waiting network connects nothing" "the waiting network went down before FULL: nothing connects" \
-    "WPA Wi-Fi behind a portal: nothing waits" "connectivity checking off (unknown): connects on up" \
-    "kill switch on (boot flag or table): connects on up behind a portal" \
-    "connects through novrin-vpn connect, so the home server's address is looked up again"; do
-    skip "dispatcher ${case}" "${why}"
+# --- open Wi-Fi dispatcher ---------------------------------------------------------------------
+dispatch() { CONNECTION_UUID="$1" bash "${DISPATCHER}" wlp2s0 "$2"; }
+change() { CONNECTIVITY_STATE="$1" bash "${DISPATCHER}" "" connectivity-change; }
+PENDING="${R}/run/novrin-vpn/autoconnect-pending"
+printf 'connection.type:802-11-wireless\n802-11-wireless-security.key-mgmt:\n' > "${STATE}/nm-conn-u-open"
+printf 'connection.type:802-11-wireless\n802-11-wireless-security.key-mgmt:owe\n' > "${STATE}/nm-conn-u-owe"
+printf 'connection.type:802-11-wireless\n802-11-wireless-security.key-mgmt:wpa-psk\n' > "${STATE}/nm-conn-u-wpa"
+printf 'connection.type:802-3-ethernet\n' > "${STATE}/nm-conn-u-eth"
+echo 3 > "${STATE}/seat0"; printf 'Name=alice\nUser=1000\nClass=user\n' > "${STATE}/session"
+dreset() {  # profiles home and cabin.v2, none up, full connectivity, nothing waiting, kill switch off
+    setup_connect 198.51.100.20; echo full > "${STATE}/nm-connectivity"; rm -f "${PENDING}"; ks_off; : > "${LOG}"
+}
+connects() { grep -q '^nmcli connection up' "${LOG}"; }
+ups() { grep -c '^nmcli connection up id Novrin home$' "${LOG}"; }
+helper autoconnect set cabin.v2; dreset; dispatch u-open up
+[[ "$(up)" == cabin.v2 ]] && grep -qx 'novrin-vpn connect cabin.v2' "${LOG}" \
+    && grep -qx "runuser -u alice -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME XDG_RUNTIME_DIR=${R}/run/user/1000 novrin-vpn connect cabin.v2" "${LOG}" \
+    && [[ "$(cut -d' ' -f1 "${R}/run/user/1000/novrin-vpn/since")" == cabin.v2 ]]
+result "dispatcher connects the chosen profile (profile=NAME) on open Wi-Fi, as the user at the machine" $?
+dreset; dispatch u-owe up; [[ "$(up)" == cabin.v2 ]]
+result "dispatcher connects on Enhanced Open (OWE) Wi-Fi" $?
+dreset; dispatch u-wpa up; ! connects; result "dispatcher does nothing on WPA Wi-Fi" $?
+dreset; dispatch u-eth up; ! connects; result "dispatcher does nothing on a wired network" $?
+dreset; dispatch u-open down; ! connects; result "dispatcher ignores events other than up" $?
+dreset; echo 'Novrin home:wireguard:activated' > "${STATE}/nm-active"; dispatch u-open up
+! connects && ! grep -q '^runuser' "${LOG}"
+result "dispatcher does nothing when a Novrin profile is already up" $?
+ok=0
+for bad in 'a;b' '-x' '.x' 'cabin.v2 x' "$(printf 'a%.0s' {1..49})"; do
+    echo "profile=${bad}" > "${CHOICE}"; dreset; dispatch u-open up
+    if connects || grep -q '^runuser' "${LOG}"; then echo "    profile=${bad} was used"; ok=1; fi
 done
+result "dispatcher refuses a profile name it cannot trust" ${ok}
+helper autoconnect clear; dreset; dispatch u-open up; ! connects && ! grep -q '^runuser' "${LOG}"
+result "dispatcher does nothing when no choice is saved" $?
+helper autoconnect set home; dreset; dispatch u-wpa up
+[[ "$(grep -c '^nmcli -g ' "${LOG}")" -eq 2 ]] && ! grep -E '^nmcli ' "${LOG}" | grep -vqE '^nmcli -g [^ ,]+ connection show u-wpa$'
+result "dispatcher reads one property per nmcli -g call, never the full terse output" $?
+dreset; server_here; dispatch u-open up; no_server; ! connects && ! grep -qE '^(runuser|nmcli)' "${LOG}"
+result "dispatcher does nothing on the machine that runs Novrin Server" $?
+ok=0
+for s in 'Name=sddm\nUser=975\nClass=greeter' 'Name=alice;x\nUser=1000\nClass=user' 'Name=root\nUser=0\nClass=user' ''; do
+    printf '%b\n' "${s}" > "${STATE}/session"; dreset; dispatch u-open up
+    if connects || grep -q '^runuser' "${LOG}"; then echo "    session '${s}' was used"; ok=1; fi
+done
+printf 'Name=alice\nUser=1000\nClass=user\n' > "${STATE}/session"
+result "dispatcher does nothing without a user at the machine (login screen, odd name, root, no session)" ${ok}
+# 2.0's upgrade leaves the choice with no profile=: the user's default profile, if their setting is on.
+: > "${CHOICE}"; dreset; printf 'config_version=2\nautoconnect_untrusted=on\nlast_profile=cabin.v2\n' > "${CONFF}"; dispatch u-open up
+[[ "$(up)" == cabin.v2 ]] && grep -qx 'novrin-vpn connect' "${LOG}" && before 'novrin-vpn status' 'novrin-vpn connect'
+result "dispatcher with no profile= set connects the user's default profile (novrin-vpn connect)" $?
+dreset; printf 'config_version=2\nlast_profile=cabin.v2\n' > "${CONFF}"; dispatch u-open up
+! connects && ! grep -q '^novrin-vpn connect' "${LOG}"
+result "dispatcher with no profile= set and autoconnect_untrusted off connects nothing" $?
+helper autoconnect set home; dreset; dispatch u-open up
+[[ "$(up)" == home && "$(ep_home)" == 198.51.100.20:51820 ]] \
+    && before 'pkexec /usr/libexec/novrin-vpn-killswitch refresh' 'nmcli connection up id Novrin home'
+result "dispatcher connects through novrin-vpn connect, so the home server's address is looked up again" $?
+# The hotel case: an open Wi-Fi network with a captive portal.
+dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-open up
+! connects && grep -qx 'nmcli networking connectivity check' "${LOG}" && [[ "$(cat "${PENDING}")" == u-open ]]
+result "captive portal: no VPN connect while NetworkManager reports portal" $?
+dreset; echo limited > "${STATE}/nm-connectivity"; dispatch u-open up; ! connects
+result "limited connectivity: no VPN connect" $?
+dreset; dispatch u-open up; [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]]
+result "full connectivity: the VPN connects on up" $?
+dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-open up; change PORTAL; change LIMITED; n0="$(ups)"
+change FULL; n1="$(ups)"; : > "${STATE}/nm-active"; change FULL; change FULL; n2="$(ups)"
+[[ "${n0}" -eq 0 && "${n1}" -eq 1 && "${n2}" -eq 1 && ! -e "${PENDING}" ]]
+result "portal, then a change to FULL: the VPN connects once (later FULL changes connect nothing)" $?
+dreset; change FULL; ! connects; result "a change to FULL without a waiting network connects nothing" $?
+dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-open up; CONNECTION_UUID=u-open bash "${DISPATCHER}" wlp2s0 down
+change FULL; ! connects && [[ ! -e "${PENDING}" ]]
+result "the waiting network went down before FULL: nothing connects" $?
+dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-wpa up; change FULL; ! connects && [[ ! -e "${PENDING}" ]]
+result "WPA Wi-Fi behind a portal: nothing waits, nothing connects" $?
+dreset; echo unknown > "${STATE}/nm-connectivity"; dispatch u-open up; [[ "$(ups)" -eq 1 ]]
+result "connectivity checking off (unknown): the VPN connects on up" $?
+# Kill switch on: the VPN connects on up whatever the connectivity; the check is not even asked.
+dreset; echo portal > "${STATE}/nm-connectivity"; : > "${KS_FLAG}"; dispatch u-open up
+[[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && ! grep -q '^nmcli networking' "${LOG}"
+result "kill switch on (boot flag): connects on up behind a portal" $?
+dreset; echo portal > "${STATE}/nm-connectivity"; touch "${STATE}/nft-table"; dispatch u-open up
+[[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && ! grep -q '^nmcli networking' "${LOG}"
+result "kill switch on (nftables table loaded): connects on up behind a portal" $?
+dreset; helper autoconnect clear; rm -f "${R}/run/user/1000/novrin-vpn/since"
+
+# --- on the server PC (novrin-server vpn ...) --------------------------------------------------
+srv() {  # srv: the server edition with a Novrin Server stand-in that follows Release 37's contract
+    mkdir -p "${EDITION%/*}"; echo server > "${EDITION}"; : > "${LOG}"; rm -f "${WORK}/run/novrin-vpn"/qr-*.png
+    fake novrin-server <<'BODY'
+case "$2" in
+    status) printf 'enabled=yes\nport=51820\nendpoint=myhome.duckdns.org:51820\ndevices=2\npeer.phone.key=c2VjcmV0\nfuture=1\n' ;;
+    add-device)
+        [[ -e "${STATE}/srv-fail" ]] && { echo "$(cat "${STATE}/srv-fail")" >&2; exit 1; }
+        d="${HOME}/.local/share/novrin-server/wireguard"; mkdir -p "${d}"
+        (umask 077; printf '[Interface]\nPrivateKey = %s\n' "${KEY}" > "${d}/$3.conf")
+        echo "conf=${d}/$3.conf" ;;
+esac
+BODY
+}
+fake qrencode <<'BODY'
+[[ -e "${STATE}/qr-fail" ]] && exit 1
+echo "PNG of $(cat "$6")" > "$4"
+BODY
+export KEY
+srv; out="$(run server status)"; rc=$?
+[[ ${rc} -eq 0 && "${out}" == "$(printf 'enabled=yes\nport=51820\nendpoint=myhome.duckdns.org:51820\ndevices=2')" ]]
+result "server status passes through enabled, port, endpoint and devices only" $?
+srv; out="$(run server add-device phone_1.a 2>"${WORK}/err")"; rc=$?
+conf="${WORK}/home/.local/share/novrin-server/wireguard/phone_1.a.conf"; png="${WORK}/run/novrin-vpn/qr-phone_1.a.png"
+[[ ${rc} -eq 0 && "${out}" == "$(printf 'conf=%s\nqr=%s' "${conf}" "${png}")" && ! -s "${WORK}/err" ]] \
+    && grep -qx "qrencode -t PNG -o ${png} -r ${conf}" "${LOG}" && grep -qx 'novrin-server vpn add-device phone_1.a' "${LOG}" \
+    && ! grep -qF "${KEY}" <<< "${out}"
+result "server add-device runs Novrin Server, renders the QR code and prints conf= and qr= (no key)" $?
+[[ "$(stat -c %a "${png}")" == 600 && "$(stat -c %a "${WORK}/run/novrin-vpn")" == 700 ]]
+result "server add-device: the QR code is 0600 in a 0700 folder (it holds the private key)" $?
+srv; echo 'device phone exists' > "${STATE}/srv-fail"; out="$(run server add-device phone 2>&1)"; rc=$?; rm -f "${STATE}/srv-fail"
+[[ ${rc} -eq 1 && "${out}" == 'device phone exists' ]] && ! grep -q '^qrencode' "${LOG}"
+result "server add-device passes Novrin Server's error line through and makes no QR code" $?
+srv; touch "${STATE}/qr-fail"; out="$(run server add-device phone 2>&1)"; rc=$?; rm -f "${STATE}/qr-fail"
+[[ ${rc} -eq 1 ]] && grep -q '^conf=' <<< "${out}" && ! grep -q '^qr=' <<< "${out}" && grep -q 'Could not make the QR code' <<< "${out}"
+result "server add-device: a QR code that cannot be made is an error; the file is still named" $?
+srv; ok=0
+for n in '' '-x' '.x' 'a;b' 'a b' "$(printf 'a%.0s' {1..33})"; do
+    if run server add-device "${n}" >/dev/null 2>&1; then echo "    '${n}' was accepted"; ok=1; fi
+done
+grep -q '^novrin-server vpn add-device' "${LOG}" && ok=1
+result "server add-device refuses a device name Novrin Server would not take, asking it nothing" ${ok}
+no_server; ok=0
+for args in "status" "add-device phone"; do
+    # shellcheck disable=SC2086  # word splitting of the case is intended
+    out="$(run server ${args} 2>&1)"; rc=$?
+    if [[ ${rc} -ne 1 ]] || ! grep -q 'does not run Novrin Server' <<< "${out}"; then echo "    'server ${args}' ran"; ok=1; fi
+done
+result "server status and add-device refuse when this computer does not run Novrin Server" ${ok}
+mkdir -p "${WORK}/run/novrin-vpn"; touch "${WORK}/run/novrin-vpn/qr-a.png" "${WORK}/run/novrin-vpn/qr-b.png" "${WORK}/run/novrin-vpn/since"
+run server forget-qr; rc=$?
+[[ ${rc} -eq 0 && -e "${WORK}/run/novrin-vpn/since" ]] && ! ls "${WORK}/run/novrin-vpn"/qr-*.png >/dev/null 2>&1
+result "server forget-qr deletes the QR codes, nothing else" $?
+ok=0
+for args in "server" "server bogus" "server status now" "server add-device" "server add-device a b" "server forget-qr now"; do
+    # shellcheck disable=SC2086  # word splitting of the case is intended
+    run ${args} >/dev/null 2>&1; [[ $? -eq 2 ]] || { echo "    '${args}' did not exit 2"; ok=1; }
+done
+result "server refuses unknown commands and wrong arguments (exit 2)" ${ok}
 
 # --- boot unit ---------------------------------------------------------------------------------
 U="${RUNTIME}/systemd/novrin-vpn-killswitch.service"; ok=0
@@ -558,6 +703,5 @@ done
 cmp -s "${CONFF}" "${WORK}/conf.before" || ok=1
 result "reconnect-last refuses anything but on or off (exit 2) and changes nothing" ${ok}
 
-[[ ${skipped} -eq 0 ]] || echo "${skipped} skipped (not counted as passed)"
 echo "${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]

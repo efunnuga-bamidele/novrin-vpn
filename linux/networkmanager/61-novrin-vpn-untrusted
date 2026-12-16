@@ -1,36 +1,40 @@
 #!/usr/bin/bash
 # NetworkManager dispatcher (Novrin VPN): when an open Wi-Fi network (no password, or Enhanced
-# Open) comes up, connect the VPN chosen with "novrin-vpn autoconnect-untrusted on", once the
-# network is really online (see captive portals below).
-# - The choice is read from /etc/novrin/vpn/autoconnect (provider=nordvpn|surfshark, target=),
-#   the root-owned copy that /usr/libexec/novrin-vpn-killswitch writes, so this script, running as
-#   root, never reads anyone's home folder. Both values are checked before use; no file, nothing.
-# - Nothing is done when a VPN is already up: NordVPN connected (or connecting), or an active
-#   WireGuard profile named "Surfshark ...".
-# - NordVPN: "nordvpn connect [country]"; Surfshark: "nmcli connection up id 'Surfshark <name>'".
-# - Timing: the "already up" and kill switch questions get 10 seconds each, the connectivity check
-#   and the connect 15 each, so at worst an "up" takes about a minute (3 x 10 + 15 + 15 s), during
-#   which NetworkManager's later dispatcher scripts wait their turn.
+# Open) comes up, connect the user's own Novrin VPN profile, as chosen with
+# "novrin-vpn autoconnect-untrusted on", once the network is really online (see captive portals).
+# - The choice is /etc/novrin/vpn/autoconnect, the root-owned copy that
+#   /usr/libexec/novrin-vpn-killswitch writes: no file, nothing. profile=NAME names the profile
+#   (checked before use). A file with no profile= (as an upgrade from 1.x leaves it) connects the
+#   user's default profile, but only when their own setting says autoconnect_untrusted=on.
+# - The VPN is connected as the user of the active session on seat0, with
+#   "novrin-vpn connect [NAME]", so the home server's name is looked up again and the user's own
+#   settings apply. No such user (the login screen, nobody logged in): nothing. This script, running
+#   as root, never reads anyone's home folder; novrin-vpn, running as that user, does.
+# - Nothing is done when a Novrin profile is already up, or on a machine that runs Novrin Server
+#   (it is the VPN server itself).
+# - Timing: the "already up" check gets 10 seconds, the connectivity check 15 and the connect 30
+#   (with no profile= chosen, novrin-vpn status first gets 10 more), so at worst an "up" takes
+#   about a minute, during which NetworkManager's later dispatcher scripts wait their turn.
 # - Captive portals: with the kill switch off, the VPN is connected only once NetworkManager
 #   reports full connectivity ("nmcli networking connectivity check"). On portal, limited, none or
 #   no answer in 15 seconds, the network is noted in /run/novrin-vpn/autoconnect-pending and the
 #   VPN is connected once, on the first "connectivity-change" to FULL. Its "down" event drops the
 #   note. "unknown" means NetworkManager's connectivity checking is off, so no change will ever
-#   come: the VPN connects at once, as it did before.
-# - With the kill switch on (the boot flag, the nftables table or NordVPN's own), nothing waits:
-#   the VPN connects on "up" as before. The kill switch blocks the connectivity check itself, so
-#   full would never come. When nordvpn cannot say (it fails, or gives no answer in 10 seconds, as
-#   a slow nordvpnd does), its kill switch may be on: nothing waits then either. Nothing here
-#   changes what the kill switch lets through.
+#   come: the VPN connects at once.
+# - With the kill switch on (the boot flag or the nftables table), nothing waits: the VPN connects
+#   on "up". The kill switch blocks the connectivity check itself, so full would never come.
+#   Nothing here changes what the kill switch lets through.
 # - It runs after 60-novrin-open-wifi, which has already put the network in novrin-public.
 set -uo pipefail
 ROOT=""  # tests only; a root process never honours it (see novrin-vpn-killswitch)
 if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_VPN_TEST_ROOT}"; fi
 CHOICE="${ROOT}/etc/novrin/vpn/autoconnect"
 KS_FLAG="${ROOT}/etc/novrin/vpn/killswitch-on"
+EDITION="${ROOT}/usr/share/novrin/edition"
 PENDING="${ROOT}/run/novrin-vpn/autoconnect-pending"  # root's /run: only root writes here
-TARGET_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'  # novrin-vpn's profile names
 UUID_RE='^[A-Za-z0-9-]{1,64}$'
+USER_RE='^[a-z_][a-z0-9_-]{0,31}$'
 
 case "${2:-}" in
     up) uuid="${CONNECTION_UUID:-}"; [[ -n "${uuid}" ]] || exit 0 ;;
@@ -47,6 +51,8 @@ case "${2:-}" in
     *) exit 0 ;;
 esac
 [[ -f "${CHOICE}" ]] || exit 0
+# The server PC is the VPN server: it never connects to one.
+grep -qi server "${EDITION}" 2>/dev/null && command -v novrin-server >/dev/null 2>&1 && exit 0
 # One property per nmcli call (-g prints its value only), so no other field of the connection,
 # such as a name with a line break in it, can be read as one of these.
 prop() { nmcli -g "$1" connection show "${uuid}" 2>/dev/null; }
@@ -55,31 +61,32 @@ type="$(prop connection.type)" || exit 0
 key_mgmt="$(prop 802-11-wireless-security.key-mgmt)" || exit 0
 [[ -z "${key_mgmt}" || "${key_mgmt}" == owe ]] || exit 0
 
-provider="$(sed -n 's/^provider=//p' "${CHOICE}" | tail -n 1)"
-target="$(sed -n 's/^target=//p' "${CHOICE}" | tail -n 1)"
-[[ -z "${target}" || "${target}" =~ ${TARGET_RE} ]] || exit 0
-case "${provider}" in
-    nordvpn) command -v nordvpn >/dev/null 2>&1 || exit 0 ;;
-    surfshark) [[ -n "${target}" ]] || exit 0 ;;
-    *) exit 0 ;;
-esac
+# profile=NAME, or none (the user's default choice); a name that is not a profile name: nothing.
+profile="$(sed -n 's/^profile=//p' "${CHOICE}" | tail -n 1)"
+[[ -z "${profile}" || "${profile}" =~ ${NAME_RE} ]] || exit 0
 
-if command -v nordvpn >/dev/null 2>&1 \
-        && timeout 10 nordvpn status 2>/dev/null | sed -e 's/.*\r//' -e 's/^[-\\|/[:space:]]*//' \
-            | grep -qE '^Status: *(Connected|Connecting|Reconnecting)'; then
-    exit 0
-fi
-if timeout 10 nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | grep -q '^Surfshark .*:wireguard$'; then
+if timeout 10 nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | grep -q '^Novrin .*:wireguard$'; then
     exit 0
 fi
 
-killswitch_on() {  # on, or not known to be off
+# The user at the machine: the active session on seat0, a user's own (not the login screen's).
+session="$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null)"
+[[ "${session}" =~ ^[A-Za-z0-9]{1,32}$ ]] || exit 0
+info="$(loginctl show-session "${session}" -p Name -p User -p Class 2>/dev/null)"
+user="$(sed -n 's/^Name=//p' <<< "${info}")"; uid="$(sed -n 's/^User=//p' <<< "${info}")"
+[[ "$(sed -n 's/^Class=//p' <<< "${info}")" == user && "${user}" =~ ${USER_RE} && "${uid}" =~ ^[1-9][0-9]{0,9}$ ]] || exit 0
+as_user() {  # SECONDS novrin-vpn ARGS...: run as that user (runuser sets HOME), with their runtime folder
+    local t="$1"; shift
+    timeout "${t}" runuser -u "${user}" -- env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME \
+        XDG_RUNTIME_DIR="${ROOT}/run/user/${uid}" "$@"
+}
+if [[ -z "${profile}" ]]; then  # no profile chosen: only when the user's own setting is on
+    as_user 10 novrin-vpn status 2>/dev/null | grep -qx 'autoconnect_untrusted=on' || exit 0
+fi
+
+killswitch_on() {  # the boot flag or the nftables table
     [[ -e "${KS_FLAG}" ]] && return 0
-    nft list table inet novrin_killswitch >/dev/null 2>&1 && return 0
-    command -v nordvpn >/dev/null 2>&1 || return 1
-    local settings
-    settings="$(timeout 10 nordvpn settings 2>/dev/null)" || return 0  # failed or timed out: unknown
-    sed -e 's/.*\r//' -e 's/^[-\\|/[:space:]]*//' <<< "${settings}" | grep -qiE '^kill ?switch: *enabled'
+    nft list table inet novrin_killswitch >/dev/null 2>&1
 }
 # On "up" with the kill switch off, wait for full connectivity (a captive portal passed).
 if [[ "${2}" == up ]] && ! killswitch_on; then
@@ -94,9 +101,5 @@ if [[ "${2}" == up ]] && ! killswitch_on; then
     esac
 fi
 
-if [[ "${provider}" == nordvpn ]]; then
-    timeout 15 nordvpn connect ${target:+"${target}"} >/dev/null 2>&1
-else
-    timeout 15 nmcli connection up id "Surfshark ${target}" >/dev/null 2>&1
-fi
+as_user 30 novrin-vpn connect ${profile:+"${profile}"} >/dev/null 2>&1
 exit 0

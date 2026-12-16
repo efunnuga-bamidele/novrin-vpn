@@ -16,7 +16,12 @@
 #   killswitch on|off           the nftables kill switch of /usr/libexec/novrin-vpn-killswitch (pkexec)
 #   autoconnect-untrusted on|off  bring up the last (else the first) profile on open Wi-Fi networks
 #   reconnect-last on|off       connect with no NAME reconnects the last profile (default on)
-# A machine running Novrin Server is the server itself (server_mode=yes): connect refuses there.
+# A machine running Novrin Server is the server itself (server_mode=yes): connect refuses there, and
+# only there do these work:
+#   server status               enabled, port, endpoint and devices, key=value, from novrin-server
+#   server add-device NAME      Novrin Server makes a device file (it asks for the password); prints
+#                               conf=FILE and qr=PNG, a QR code of the file for the phone to scan
+#   server forget-qr            delete the QR codes (they hold the devices' private keys); works anywhere
 # Settings: ~/.config/novrin/vpn.conf (config_version, autoconnect_untrusted, reconnect_last,
 # last_profile), read, never sourced. Profiles and their endpoints (no keys):
 # ~/.local/share/novrin/vpn/profiles.
@@ -37,6 +42,7 @@ DATA="${XDG_DATA_HOME:-${HOME}/.local/share}/novrin/vpn"
 LIST="${DATA}/profiles"
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/novrin-vpn"
 NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'
+DEVICE_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$'  # Novrin Server's device names
 HOST_RE='^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
 T="timeout 10"
 LONG="timeout 60"
@@ -45,6 +51,7 @@ usage() {
     echo "usage: novrin-vpn status|profiles|disconnect" >&2
     echo "       novrin-vpn import FILE.conf [NAME] | forget-file FILE.conf | remove NAME | connect [NAME]" >&2
     echo "       novrin-vpn killswitch|autoconnect-untrusted|reconnect-last on|off" >&2
+    echo "       novrin-vpn server status | server add-device NAME | server forget-qr" >&2
     exit 2
 }
 err() { echo "novrin-vpn: $*" >&2; }
@@ -289,6 +296,41 @@ autoconnect_untrusted() {  # on|off
     conf_set autoconnect_untrusted on
 }
 
+# --- On the server PC (Novrin Server) ---------------------------------------------------------------
+not_server() { err "This computer does not run Novrin Server. Devices are added on the PC that does."; }
+server_status() {
+    local out
+    out="$(${T} novrin-server vpn status 2>/dev/null)" || { err "Novrin Server did not answer."; return 1; }
+    grep -E '^(enabled|port|endpoint|devices)=' <<< "${out}"
+    return 0
+}
+server_add_device() {  # NAME
+    local name="$1" out rc errs conf png
+    [[ "${name}" =~ ${DEVICE_RE} ]] || { err "A device name is 1-32 letters, digits, _ . or -, not starting with . or -."; return 1; }
+    [[ -n "${XDG_RUNTIME_DIR:-}" ]] || { err "There is no private runtime folder (XDG_RUNTIME_DIR) for the QR code."; return 1; }
+    errs="$(mktemp "${XDG_RUNTIME_DIR}/novrin-vpn-err.XXXXXX")" || return 1
+    out="$(timeout 300 novrin-server vpn add-device "${name}" 2> "${errs}")"; rc=$?
+    redact < "${errs}" >&2; rm -f "${errs}"  # Novrin Server's own words: why it failed, or a warning
+    [[ ${rc} -eq 0 ]] || return 1
+    conf="$(sed -n 's/^conf=//p' <<< "${out}" | tail -n 1)"
+    [[ "${conf}" == /* && "${conf##*/}" == "${name}.conf" && -f "${conf}" && ! -L "${conf}" ]] \
+        || { err "Novrin Server did not say where the device's file is."; return 1; }
+    echo "conf=${conf}"
+    # The QR code holds the device's private key: a folder only this user can open, a file only they read.
+    { mkdir -p "${RUNTIME}" && chmod 0700 "${RUNTIME}"; } || { err "Could not make ${RUNTIME}."; return 1; }
+    png="${RUNTIME}/qr-${name}.png"; rm -f -- "${png}"
+    (umask 077 && qrencode -t PNG -o "${png}" -r "${conf}" >/dev/null 2>&1) \
+        || { rm -f -- "${png}"; err "Could not make the QR code; the device's file is ready all the same."; return 1; }
+    echo "qr=${png}"
+}
+server_cmd() {  # status | add-device NAME | forget-qr
+    case "$1" in
+        forget-qr) rm -f -- "${RUNTIME}"/qr-*.png ;;
+        status) if server_mode; then server_status; else not_server; return 1; fi ;;
+        add-device) if server_mode; then server_add_device "$2"; else not_server; return 1; fi ;;
+    esac
+}
+
 case "${1:-}" in
     status|profiles|import|forget-file|remove|connect|disconnect|killswitch|autoconnect-untrusted|reconnect-last) migrate ;;
 esac
@@ -306,5 +348,12 @@ case "${1:-}" in
         else helper off || { err "The kill switch is still on."; exit 1; }; fi ;;
     autoconnect-untrusted) [[ $# -eq 2 && ( "$2" == on || "$2" == off ) ]] || usage; autoconnect_untrusted "$2" ;;
     reconnect-last) [[ $# -eq 2 && ( "$2" == on || "$2" == off ) ]] || usage; conf_set reconnect_last "$2" ;;
+    server)
+        case "${2:-}" in
+            status|forget-qr) [[ $# -eq 2 ]] || usage ;;
+            add-device) [[ $# -eq 3 ]] || usage ;;
+            *) usage ;;
+        esac
+        server_cmd "$2" "${3:-}" ;;
     *) usage ;;
 esac
