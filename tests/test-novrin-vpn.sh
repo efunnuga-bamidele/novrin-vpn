@@ -404,6 +404,64 @@ try_lookup() {  # try_lookup ROOT: the helper's own lookup function, with NOVRIN
 result "NOVRIN_VPN_TEST_LOOKUP is ignored without NOVRIN_VPN_TEST_ROOT: the marked lookup runs" $?
 : > "${LOG}"; try_lookup "${R}"; grep -qx 'lookup myhome.duckdns.org' "${LOG}" && ! grep -q '^python3' "${LOG}"
 result "NOVRIN_VPN_TEST_LOOKUP stands in for the network only under NOVRIN_VPN_TEST_ROOT" $?
+# The helper's real lookup, unmarked, against a stand-in DNS server on 127.0.0.1 (a random port).
+sed -n "/^read -r -d '' LOOKUP_PY <<'PY'\$/,/^PY\$/p" "${HELPER}" | sed '1d;$d' > "${WORK}/lookup.py"
+python3 -I - "${WORK}/lookup.py" <<'PY'
+import socket, struct, sys, threading
+ns = {"__name__": "novrin_lookup"}
+exec(open(sys.argv[1]).read(), ns)
+def labels(n):
+    return b"".join(bytes([len(p)]) + p.encode() for p in n.split(".")) + b"\0"
+def rr(owner, typ, data):  # owner: bytes, already encoded (or a pointer)
+    return owner + struct.pack(">HHIH", typ, 1, 60, len(data)) + data
+A = socket.inet_aton
+HOME = "myhome.duckdns.org"
+# Each case: the replies to send, built from the query; the address the lookup must return.
+def reply(q, rrs, flags=0x8180, qid=None, question=None):
+    head = struct.pack(">6H", struct.unpack(">H", q[:2])[0] if qid is None else qid, flags, 1, len(rrs), 0, 0)
+    return head + (question or q[12:]) + b"".join(rrs)
+def chain(q):  # CNAME to edge.duckdns.org, its A record by a pointer into the CNAME's data
+    question = labels("MYHOME.DuckDNS.org") + struct.pack(">HH", 1, 1)
+    cname = rr(b"\xc0\x0c", 5, b"\x04edge\xc0\x13")  # 0x13: "duckdns" in the question
+    at = 12 + len(question) + len(cname) - 7  # where the CNAME's data starts
+    return [reply(q, [cname, rr(struct.pack(">H", 0xC000 | at), 1, A("198.51.100.77"))], question=question)]
+good = [rr(b"\xc0\x0c", 1, A("198.51.100.77"))]
+cases = [
+    ("a CNAME chain with compressed names, the question in another case", chain, "198.51.100.77"),
+    ("a plain A record", lambda q: [reply(q, good)], "198.51.100.77"),
+    ("QR=0 (a query, not a reply)", lambda q: [reply(q, good, flags=0x0100)], None),
+    ("RCODE 3 (NXDOMAIN)", lambda q: [reply(q, good, flags=0x8183)], None),
+    ("RCODE 2 (SERVFAIL)", lambda q: [reply(q, good, flags=0x8182)], None),
+    ("another name in the question", lambda q: [reply(q, good, question=labels("evilme.duckdns.org") + struct.pack(">HH", 1, 1))], None),
+    ("another type in the question", lambda q: [reply(q, good, question=q[12:-4] + struct.pack(">HH", 28, 1))], None),
+    ("an A record for another name", lambda q: [reply(q, [rr(labels("other.example.org"), 1, A("192.0.2.66"))])], None),
+    ("a CNAME whose target has no A record", lambda q: [reply(q, [rr(b"\xc0\x0c", 5, b"\x04edge\xc0\x13"), rr(labels("other.example.org"), 1, A("192.0.2.66"))])], None),
+    ("a CNAME pointing at itself (its data starts at len(q) + 12)", lambda q: [reply(q, [rr(b"\xc0\x0c", 5, struct.pack(">H", 0xC000 | (len(q) + 12)))])], None),
+    ("another ID only", lambda q: [reply(q, good, qid=struct.unpack(">H", q[:2])[0] ^ 1)], None),
+    ("another ID first, then the real reply", lambda q: [reply(q, [rr(b"\xc0\x0c", 1, A("192.0.2.66"))], qid=struct.unpack(">H", q[:2])[0] ^ 1), reply(q, good)], "198.51.100.77"),
+]
+srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+srv.bind(("127.0.0.1", 0))
+current = []
+def serve():
+    while True:
+        q, peer = srv.recvfrom(4096)
+        for r in current[0](q):
+            srv.sendto(r, peer)
+threading.Thread(target=serve, daemon=True).start()
+bad = 0
+for what, make, want in cases:
+    current[:] = [make]
+    try:
+        got = ns["ask"](HOME, "127.0.0.1", port=srv.getsockname()[1], timeout=0.5)
+    except (OSError, IndexError, struct.error) as e:
+        got = None if want is None else repr(e)
+    if got != want:
+        print(f"    {what}: got {got}, want {want}")
+        bad = 1
+sys.exit(bad)
+PY
+result "the lookup takes only a reply to its question: QR=1, RCODE 0, same name and type, A records along the CNAME chain" $?
 
 # --- kill switch ruleset ----------------------------------------------------------------------
 rm -f "${NMDIR}"/*.nmconnection "${HOSTS}"; fresh home six port cafe never
