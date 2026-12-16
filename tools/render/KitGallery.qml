@@ -174,7 +174,7 @@ PlasmoidItem {
                         Row {
                             spacing: 6
                             Repeater {
-                                model: ["emblem-location", "emblem-key", "emblem-refresh", "emblem-kill-switch", "emblem-power", "emblem-external-link"]
+                                model: ["emblem-location", "emblem-key", "emblem-refresh", "emblem-kill-switch", "emblem-power"]
                                 delegate: Image { required property string modelData; width: 40; height: 40; sourceSize: Qt.size(80, 80); source: sheet.img(modelData) }
                             }
                         }

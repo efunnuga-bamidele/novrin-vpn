@@ -97,7 +97,6 @@ fi
 %dir %{plasmoiddir}/contents/images
 %dir %{plasmoiddir}/contents/ui
 %dir %{plasmoiddir}/contents/ui/kit
-%{plasmoiddir}/contents/images/emblem-external-link.svg
 %{plasmoiddir}/contents/images/emblem-key.svg
 %{plasmoiddir}/contents/images/emblem-kill-switch.svg
 %{plasmoiddir}/contents/images/emblem-location.svg
