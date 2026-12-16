@@ -4,11 +4,12 @@
 // Dev only: never packaged, never run by CI. Run it through tools/render/render-vpn.sh.
 //
 // Usage: novrin-vpn-grab --qml FILE --out FILE.png [--state NAME] [--page N] [--mode window|popup]
-//                        [--size WxH] [--settle MS] [--tab N]
+//                        [--size WxH] [--settle MS] [--tab N] [--add-device NAME]
 // --state is read by the mock DataSource (stubs/org/kde/plasma/plasma5support) from the arguments.
 // --mode window is plasmawindowed (Application form factor: the app with a sidebar); popup is the
 // tray popup (Horizontal form factor, expanded), sized to its own height when --size gives H=0.
 // --tab N presses Tab N times before the grab, as a keyboard would, to show the focused control's ring.
+// --add-device NAME calls main.qml's addDevice(NAME), as the name prompt's button does (the QR sheet).
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
@@ -158,11 +159,12 @@ int main(int argc, char **argv)
     QCommandLineParser p;
     p.addOptions({{"qml", "main.qml", "file"}, {"out", "PNG to write", "file"},
                   {"state", "mock state (read by the mock DataSource)", "name", "off"},
-                  {"page", "FullView page (0 Connect, 1 Locations, 2 Providers, 3 Settings)", "n", "0"},
+                  {"page", "FullView page (0 Home, 1 Profiles, 2 Settings)", "n", "0"},
                   {"mode", "window or popup", "mode", "window"},
                   {"size", "WxH (popup: H=0 is its own height)", "size", "1120x680"},
                   {"settle", "ms to wait before the grab", "ms", "1500"},
-                  {"tab", "Tab presses before the grab", "n", "0"}});
+                  {"tab", "Tab presses before the grab", "n", "0"},
+                  {"add-device", "call addDevice(NAME) once loaded", "name"}});
     p.process(app);
     const QStringList wh = p.value("size").split('x');
     const bool popup = p.value("mode") == "popup";
@@ -204,6 +206,8 @@ int main(int argc, char **argv)
     }
     view.show();
     view.requestActivate();
+    if (p.isSet("add-device"))
+        QMetaObject::invokeMethod(root, "addDevice", Q_ARG(QVariant, p.value("add-device")));
 
     const int settle = p.value("settle").toInt();
     QTimer::singleShot(settle, &app, [&] {

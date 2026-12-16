@@ -19,6 +19,9 @@ Item {
         return eq ? eq.slice(8) : "off";
     }
 
+    // A stand-in QR image for server add-device (any PNG: nothing is scanned).
+    readonly property string fakeQr: Qt.resolvedUrl("fake-qr.png").toString().replace(/^file:\/\//, "")
+
     function connectSource(name) {
         connectedSources = connectedSources.concat([name]);
         queue.push(name);
@@ -34,7 +37,7 @@ Item {
         onTriggered: {
             const pending = source.queue;
             source.queue = [];
-            pending.forEach(name => source.newData(name, MockCli.answer(source.mockState, name)));
+            pending.forEach(name => source.newData(name, MockCli.answer(source.mockState, name, source.fakeQr)));
         }
     }
 }
