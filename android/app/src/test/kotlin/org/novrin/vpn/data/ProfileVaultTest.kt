@@ -69,6 +69,17 @@ class ProfileVaultTest {
     }
 
     @Test
+    fun `the same profile as an earlier NAME-2 copy is a duplicate, not NAME-3`() {
+        val vault = ProfileVault(file, SoftKeys())
+        val first = profile("home")
+        val second = profile("home")
+        vault.add(first)
+        assertEquals(AddResult.AddedAs("home-2"), vault.add(second))
+        assertEquals(AddResult.DUPLICATE, vault.add(second))
+        assertEquals(listOf(first, second.copy(name = "home-2")), vault.list())
+    }
+
+    @Test
     fun `a free name skips a taken one and a long name is cut to stay within 48 characters`() {
         val vault = ProfileVault(file, SoftKeys())
         val long = "a".repeat(48)

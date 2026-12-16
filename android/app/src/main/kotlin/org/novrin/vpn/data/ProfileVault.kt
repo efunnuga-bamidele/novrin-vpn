@@ -55,15 +55,16 @@ class ProfileVault(private val sealed: SealedFile) {
     fun list(): List<Profile>? = synchronized(lock) { read() }
 
     /**
-     * Adds [profile] after the others. The same profile again is DUPLICATE; a different one under
+     * Adds [profile] after the others. The same profile again, under any name, is DUPLICATE; a different one under
      * a taken name is stored under the first free "NAME-2", "NAME-3", ... (NAME cut to keep the
      * name within [WgConf.MAX_NAME]) and answers [AddResult.AddedAs]. Nothing is replaced.
      */
     fun add(profile: Profile): AddResult = synchronized(lock) {
         val profiles = read() ?: return AddResult.UNREADABLE
+        // The same server and keys under any name (e.g. an earlier "home-2") is already here.
+        if (profiles.any { it.copy(name = profile.name) == profile }) return AddResult.DUPLICATE
         val taken = profiles.map { it.name }.toSet()
         if (profile.name !in taken) return if (write(profiles + profile)) AddResult.ADDED else AddResult.FAILED
-        if (profiles.any { it == profile }) return AddResult.DUPLICATE
         val free = freeName(profile.name, taken)
         if (write(profiles + profile.copy(name = free))) AddResult.AddedAs(free) else AddResult.FAILED
     }
