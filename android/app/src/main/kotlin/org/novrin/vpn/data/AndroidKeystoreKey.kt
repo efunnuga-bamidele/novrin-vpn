@@ -7,7 +7,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
 /** A non-exportable AES-256 key in the Android Keystore, for GCM with Keystore-chosen IVs. */
-class AndroidKeystoreKey(private val alias: String = "surfshark-key") : KeySource {
+class AndroidKeystoreKey(private val alias: String) : KeySource {
     private val store: KeyStore get() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
     override fun get(): SecretKey? = store.getKey(alias, null) as? SecretKey

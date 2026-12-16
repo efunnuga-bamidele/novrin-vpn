@@ -44,10 +44,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Snackbar
@@ -67,19 +67,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -92,11 +91,12 @@ import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import java.io.IOException
 import kotlinx.coroutines.delay
 import org.novrin.vpn.R
-import org.novrin.vpn.core.Location
-import org.novrin.vpn.core.ServerList
+import org.novrin.vpn.core.LastProfile
+import org.novrin.vpn.core.LastProfileState
+import org.novrin.vpn.core.Profile
+import org.novrin.vpn.core.QuickConnect
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.ui.look.ActionMode
 import org.novrin.vpn.ui.look.GlassCard
@@ -115,60 +115,62 @@ import org.novrin.vpn.ui.look.StatusDot
 import org.novrin.vpn.ui.look.motionSpec
 import org.novrin.vpn.vpn.Notices
 
-/** Material's expanded width class starts at 840dp: the location list sits beside the hero from there. */
+/** Material's expanded width class starts at 840dp: the profiles sit beside the hero from there. */
 private val EXPANDED_WIDTH = 840.dp
 /** The round button's area below the tiles, at least (button 100 + its halo). */
 private val ACTION_MIN = 136.dp
 
-/** Surfshark's server list as the screens show it. */
-data class ListState(
-    val locations: List<Location>?,
-    val fromCache: Boolean = false,
-    val unavailable: Boolean = false,
-    val error: IOException? = null,
-    val refreshing: Boolean = false,
-)
-
 /**
- * Everything the VPN screens show. [chosen] and [lastLocation] are "Country – City" names;
- * [connectedAt] is when the tunnel came up, on [SystemClock.elapsedRealtime].
+ * Everything the VPN screens show. [chosen] (picked this session) and [lastProfile] are profile
+ * names; [connectedAt] is when the tunnel came up, on [SystemClock.elapsedRealtime].
  */
 data class VpnScreenState(
     val status: VpnStatus,
     val connectedAt: Long?,
+    val profiles: List<Profile>,
     val chosen: String?,
-    val lastLocation: String?,
+    val lastProfile: String?,
     val reconnectLast: Boolean,
-    val hasKey: Boolean,
-    val nordInstalled: Boolean,
     val version: String,
-    val list: ListState,
-    val query: String,
 )
 
 class VpnActions(
     val connect: () -> Unit,
     val disconnect: () -> Unit,
-    /** A location picked in the list. */
-    val pick: (Location) -> Unit,
-    val setQuery: (String) -> Unit,
-    val retry: () -> Unit,
+    /** A profile picked in the list. */
+    val pick: (Profile) -> Unit,
     val setReconnectLast: (Boolean) -> Unit,
-    val importKey: () -> Unit,
-    val removeKey: () -> Unit,
+    val importFile: () -> Unit,
+    val scanQr: () -> Unit,
+    /** Removes the named profile (after the screen's confirm). */
+    val remove: (String) -> Unit,
     val openVpnSettings: () -> Unit,
-    val openNord: () -> Unit,
 )
 
-enum class Sheet { None, Location, Settings, KillSwitch }
+enum class Sheet { None, Profiles, Settings, KillSwitch }
+
+/** The profile the tunnel is up on or on its way to; null while it is down. */
+internal fun inUse(status: VpnStatus): String? = when (status) {
+    is VpnStatus.Connected -> status.profile
+    is VpnStatus.Connecting -> status.profile
+    else -> null
+}
+
+/**
+ * The profile Home shows and Connect uses: the one in use, else the one picked this session, else
+ * Quick Connect's (the last one when "Reconnect to my last profile" is on, else the first); null with none stored.
+ */
+internal fun shownProfile(state: VpnScreenState): Profile? {
+    val name = inUse(state.status) ?: state.chosen
+    return state.profiles.firstOrNull { it.name == name }
+        ?: (LastProfile.quickConnect(LastProfileState(state.reconnectLast, state.lastProfile), state.profiles) as? QuickConnect.Connect)?.profile
+}
 
 @Composable
 fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHostState, initialSheet: Sheet = Sheet.None) {
     var sheet by rememberSaveable { mutableStateOf(initialSheet) }
-    var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    // The location in use while up (or on its way); the picked one, else the last one, while down.
-    val shownName = inUse(state.status) ?: state.chosen ?: state.lastLocation
-    val shown = shownName?.let { placeOf(it, state.list.locations) }
+    var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
+    val shown = shownProfile(state)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= EXPANDED_WIDTH
         val sheetMax = maxHeight * .8f
@@ -180,9 +182,8 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
             val tiles: @Composable () -> Unit = {
                 Tiles(
                     state, shown,
-                    onLocation = if (wide) null else ({ sheet = Sheet.Location }),
+                    onProfiles = if (wide) null else ({ sheet = Sheet.Profiles }),
                     onKillSwitch = { sheet = Sheet.KillSwitch },
-                    onKey = { if (state.hasKey) sheet = Sheet.Settings else actions.importKey() },
                     actions = actions,
                 )
             }
@@ -193,7 +194,7 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
                         Modifier.weight(1f).fillMaxHeight().padding(top = NovrinSpace.S8, bottom = NovrinSpace.S16),
                         radius = NovrinRadii.Hero, contentPadding = PaddingValues(NovrinSpace.S16),
                     ) {
-                        Column { LocationPicker(state, shownName, actions, stringResource(R.string.locations_heading), onClose = null) {} }
+                        Column { ProfilesContent(state, shown?.name, actions, onClose = null, onRemove = { confirmRemove = it }) {} }
                     }
                 }
             } else {
@@ -202,10 +203,10 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
         }
         SheetOverlay(sheet, sheetMax, onDismiss = { sheet = Sheet.None }) { which ->
             when (which) {
-                Sheet.Location -> LocationPicker(state, shownName, actions, stringResource(R.string.tile_location), onClose = { sheet = Sheet.None }) {
+                Sheet.Profiles -> ProfilesContent(state, shown?.name, actions, onClose = { sheet = Sheet.None }, onRemove = { confirmRemove = it }) {
                     sheet = Sheet.None
                 }
-                Sheet.Settings -> SettingsContent(state, actions, onRemove = { confirmRemove = true }) { sheet = Sheet.None }
+                Sheet.Settings -> SettingsContent(state, actions) { sheet = Sheet.None }
                 Sheet.KillSwitch -> KillSwitchContent(actions) { sheet = Sheet.None }
                 Sheet.None -> {}
             }
@@ -214,17 +215,18 @@ fun VpnScreen(state: VpnScreenState, actions: VpnActions, snackbar: SnackbarHost
             Snackbar(it, containerColor = Color(0xFF1B2358), contentColor = NovrinColors.Text, shape = RoundedCornerShape(NovrinRadii.Row))
         }
     }
-    if (confirmRemove) {
+    confirmRemove?.let { name ->
         AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text(stringResource(R.string.key_remove_title)) },
-            text = { Text(stringResource(R.string.key_remove_text)) },
-            confirmButton = { TextButton(onClick = { confirmRemove = false; actions.removeKey() }) { Text(stringResource(R.string.remove)) } },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.cancel)) } },
+            onDismissRequest = { confirmRemove = null },
+            title = { Text(stringResource(R.string.profile_remove_title, name)) },
+            text = { Text(stringResource(R.string.profile_remove_text)) },
+            confirmButton = { TextButton(onClick = { confirmRemove = null; actions.remove(name) }) { Text(stringResource(R.string.remove)) } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text(stringResource(R.string.cancel)) } },
             containerColor = Color(0xFF1B2358),
         )
     }
 }
+
 
 @Composable
 private fun AppBar(onSettings: () -> Unit) {
@@ -274,7 +276,7 @@ private fun SquareButton(glyph: Glyph, description: String, enabled: Boolean = t
 
 /** Hero and tiles on top, the round button centred in what is left (scrolls when the screen is short). */
 @Composable
-private fun MainColumn(state: VpnScreenState, shown: Place?, actions: VpnActions, tiles: @Composable () -> Unit, modifier: Modifier) {
+private fun MainColumn(state: VpnScreenState, shown: Profile?, actions: VpnActions, tiles: @Composable () -> Unit, modifier: Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val viewport = maxHeight
         Layout(
@@ -308,7 +310,7 @@ private fun ActionButton(state: VpnScreenState, actions: VpnActions) {
 }
 
 @Composable
-private fun Hero(state: VpnScreenState, shown: Place?) {
+private fun Hero(state: VpnScreenState, shown: Profile?) {
     val status = state.status
     val hero = when (status) {
         is VpnStatus.Connected -> HeroState.Connected
@@ -331,36 +333,38 @@ private fun Hero(state: VpnScreenState, shown: Place?) {
             GlobeEmblem(hero, size = globe)
             Spacer(Modifier.height(10.dp))
             val line = NovrinType.Body.copy(color = NovrinColors.Text.copy(alpha = .86f), textAlign = TextAlign.Center)
+            // TalkBack reads the state line when it changes (not the ticking clock below it).
+            val title = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            val server: @Composable (Profile) -> Unit = { Text(stringResource(R.string.hero_profile, it.name, it.endpointHost), style = line) }
             when (status) {
                 is VpnStatus.Connected -> {
-                    val place = placeOf(status.location, state.list.locations)
-                    Text(stringResource(R.string.hero_connected, place.label), style = NovrinType.HeroTitle, textAlign = TextAlign.Center)
+                    Text(stringResource(R.string.hero_connected, status.profile), title, style = NovrinType.HeroTitle, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(2.dp))
-                    Text(stringResource(R.string.hero_through, place.country), style = line)
+                    shown?.let { Text(stringResource(R.string.hero_server, it.endpointHost), style = line) }
                     state.connectedAt?.let {
                         Spacer(Modifier.height(4.dp))
                         ConnectedFor(it, line)
                     }
                 }
                 is VpnStatus.Connecting -> {
-                    val place = placeOf(status.location, state.list.locations)
-                    Text(stringResource(R.string.status_connecting_short), style = NovrinType.HeroTitle)
+                    Text(stringResource(R.string.status_connecting_short), title, style = NovrinType.HeroTitle)
                     Spacer(Modifier.height(2.dp))
-                    Text(flagged(place), style = line)
+                    if (shown != null) server(shown) else Text(status.profile, style = line)
                 }
                 else -> {
-                    Text(stringResource(R.string.hero_off), style = NovrinType.HeroTitle)
+                    Text(stringResource(R.string.hero_off), title, style = NovrinType.HeroTitle)
                     Spacer(Modifier.height(2.dp))
                     if (status is VpnStatus.Failed) {
                         Text(stringResource(Notices.failureText(status.failure)), style = line.copy(color = NovrinColors.Attention))
                         Spacer(Modifier.height(4.dp))
                     }
-                    Text(shown?.let { stringResource(R.string.hero_selected, flagged(it)) } ?: stringResource(R.string.hero_choose), style = line)
+                    if (shown != null) server(shown) else Text(stringResource(R.string.profiles_empty), style = line)
                 }
             }
         }
     }
 }
+
 
 /** "connected for mm:ss", ticking each second while the app is in the foreground (started). */
 @Composable
@@ -375,32 +379,24 @@ private fun ConnectedFor(since: Long, style: TextStyle) {
     Text(stringResource(R.string.hero_for, clock(seconds)), style = style)
 }
 
-private fun flagged(p: Place) = listOf(p.flag, p.label).filter { it.isNotEmpty() }.joinToString(" ")
 
 @Composable
 private fun TileLabel(text: String) = Text(text, style = NovrinType.TileLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun Tiles(
-    state: VpnScreenState,
-    shown: Place?,
-    onLocation: (() -> Unit)?,
-    onKillSwitch: () -> Unit,
-    onKey: () -> Unit,
-    actions: VpnActions,
-) {
+private fun Tiles(state: VpnScreenState, shown: Profile?, onProfiles: (() -> Unit)?, onKillSwitch: () -> Unit, actions: VpnActions) {
     val pad = PaddingValues(horizontal = NovrinSpace.S12, vertical = NovrinSpace.S8)
     Column(verticalArrangement = Arrangement.spacedBy(NovrinSpace.TileGap)) {
-        GlassCard(Modifier.fillMaxWidth().heightIn(min = 76.dp), contentPadding = pad, onClick = onLocation) {
+        GlassCard(Modifier.fillMaxWidth().heightIn(min = 76.dp), contentPadding = pad, onClick = onProfiles) {
             Row(Modifier.fillMaxWidth().align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                FlagDisc(shown?.flag.orEmpty(), 44.dp)
+                ProfileDisc(shown?.name, 44.dp)
                 Spacer(Modifier.width(NovrinSpace.S12))
                 Column(Modifier.weight(1f)) {
-                    TileLabel(stringResource(R.string.tile_location))
-                    Text(shown?.label ?: stringResource(R.string.tile_location_none), style = NovrinType.TileValue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (shown != null) Text(stringResource(R.string.tile_location_note), style = NovrinType.Caption)
+                    TileLabel(stringResource(R.string.profile_tile))
+                    Text(shown?.name ?: stringResource(R.string.profile_none), style = NovrinType.TileValue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shown?.endpointHost ?: stringResource(R.string.profile_none_note), style = NovrinType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (onLocation != null) GlyphIcon(Glyph.Chevron, size = 16.dp)
+                if (onProfiles != null) GlyphIcon(Glyph.Chevron, size = 16.dp)
             }
         }
         // The whole tile is the switch: TalkBack reads its label, what it does, then "switch, on".
@@ -413,8 +409,7 @@ private fun Tiles(
                 Column(Modifier.weight(1f)) {
                     TileLabel(stringResource(R.string.reconnect_last))
                     Text(stringResource(R.string.reconnect_last_text), style = NovrinType.Caption)
-                    val last = state.lastLocation?.let { placeOf(it, state.list.locations).country }
-                    Text(last?.let { stringResource(R.string.tile_last, it) } ?: stringResource(R.string.tile_last_none), style = NovrinType.Caption)
+                    Text(state.lastProfile?.let { stringResource(R.string.tile_last, it) } ?: stringResource(R.string.tile_last_none), style = NovrinType.Caption)
                 }
                 Spacer(Modifier.width(NovrinSpace.S12))
                 NovrinSwitch(state.reconnectLast, onCheckedChange = null)
@@ -433,52 +428,16 @@ private fun Tiles(
                 GlyphIcon(Glyph.Chevron, size = 16.dp)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(NovrinSpace.TileGap)) {
-            GlassCard(Modifier.weight(1f).heightIn(min = 66.dp), contentPadding = pad, onClick = onKey) {
-                Column(Modifier.align(Alignment.CenterStart)) {
-                    TileLabel(stringResource(R.string.key_heading))
-                    Spacer(Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.hasKey) {
-                            CheckBadge()
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.tile_key_imported), style = NovrinType.TileValue.copy(fontSize = 15.sp, lineHeight = 20.sp))
-                        } else {
-                            Text(stringResource(R.string.key_import), style = NovrinType.TileValue.copy(fontSize = 15.sp, lineHeight = 20.sp, color = NovrinColors.Focus))
-                        }
-                    }
-                }
-            }
-            if (state.nordInstalled) {
-                GlassCard(Modifier.weight(1f).heightIn(min = 66.dp), contentPadding = pad, onClick = actions.openNord) {
-                    Column(Modifier.align(Alignment.CenterStart)) {
-                        TileLabel(stringResource(R.string.nord_heading))
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.tile_nord), style = NovrinType.BodyStrong.copy(color = NovrinColors.Text2))
-                            Spacer(Modifier.width(6.dp))
-                            GlyphIcon(Glyph.External, size = 14.dp)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
+/** A round disc with the profile's first letter. */
 @Composable
-private fun FlagDisc(flag: String, size: Dp) {
+private fun ProfileDisc(name: String?, size: Dp) {
     Box(
         Modifier.size(size).clip(CircleShape).background(Color(0x14FFFFFF), CircleShape).border(1.dp, NovrinColors.Hairline, CircleShape),
         contentAlignment = Alignment.Center,
-    ) { if (flag.isNotEmpty()) Text(flag, fontSize = (size.value * .5f).sp) }
-}
-
-@Composable
-private fun CheckBadge() {
-    Box(Modifier.size(18.dp).background(NovrinColors.Ok, CircleShape), contentAlignment = Alignment.Center) {
-        GlyphIcon(Glyph.Check, size = 14.dp, color = NovrinColors.Base2, stroke = 3f)
-    }
+    ) { if (!name.isNullOrEmpty()) Text(name.take(1).uppercase(), style = NovrinType.BodyStrong, fontSize = (size.value * .4f).sp) }
 }
 
 /**
@@ -503,10 +462,9 @@ private fun BoxScope.SheetOverlay(sheet: Sheet, maxHeight: Dp, onDismiss: () -> 
         exit = slideOutVertically(motionSpec(tween(220))) { it },
     ) {
         val shape = RoundedCornerShape(topStart = NovrinRadii.Sheet, topEnd = NovrinRadii.Sheet)
-        val tall = last == Sheet.Location
         Column(
             Modifier.widthIn(max = 600.dp).fillMaxWidth()
-                .then(if (tall) Modifier.height(maxHeight) else Modifier.heightIn(max = maxHeight))
+                .heightIn(max = maxHeight)
                 .clip(shape).background(NovrinBrushes.Sheet, shape).border(1.dp, NovrinColors.SheetBorder, shape)
                 .pointerInput(Unit) { detectTapGestures { } } // taps on the sheet stay on it
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
@@ -533,109 +491,60 @@ private fun SheetHeader(title: String, onClose: (() -> Unit)?, extra: @Composabl
     }
 }
 
-/** Search, the list's state and the locations; [onPicked] runs after a pick (closes the sheet). */
+/**
+ * The stored profiles (the selected one is the one Home shows), Import file and Scan QR code, or
+ * the empty state; [onPicked] runs after a pick (closes the sheet), [onRemove] asks to confirm.
+ */
 @Composable
-private fun ColumnScope.LocationPicker(
+private fun ColumnScope.ProfilesContent(
     state: VpnScreenState,
     selected: String?,
     actions: VpnActions,
-    title: String,
     onClose: (() -> Unit)?,
+    onRemove: (String) -> Unit,
     onPicked: () -> Unit,
 ) {
-    val list = state.list
-    SheetHeader(title, onClose) {
-        SquareButton(Glyph.Refresh, stringResource(R.string.locations_refresh), enabled = !list.refreshing, onClick = actions.retry)
+    SheetHeader(stringResource(R.string.profiles_heading), onClose)
+    if (state.profiles.isEmpty()) {
+        Text(stringResource(R.string.profiles_empty), Modifier.padding(bottom = NovrinSpace.S12), style = NovrinType.Body.copy(color = NovrinColors.Text2))
     }
-    SearchField(state.query, actions.setQuery)
-    val note: @Composable (String, Boolean) -> Unit = { text, retry ->
-        Row(Modifier.fillMaxWidth().padding(top = NovrinSpace.S12), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f), style = NovrinType.Body.copy(color = NovrinColors.Text2))
-            if (retry) {
-                Spacer(Modifier.width(NovrinSpace.S12))
-                GhostButton(stringResource(R.string.locations_retry), enabled = !list.refreshing, onClick = actions.retry)
-            }
+    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        items(state.profiles, key = { it.name }) { p ->
+            ProfileRow(p, p.name == selected, onClick = { actions.pick(p); onPicked() }, onRemove = { onRemove(p.name) })
         }
     }
-    when {
-        list.locations == null && list.unavailable -> {
-            val (text, arg) = listFailureText(list.error)
-            note(if (arg == null) stringResource(text) else stringResource(text, arg), true)
-        }
-        list.locations == null -> note(stringResource(R.string.locations_loading), false)
-        list.fromCache && list.unavailable -> note(stringResource(R.string.locations_cached), true)
-    }
-    if (!state.hasKey) note(stringResource(R.string.locations_need_key), false)
-    val shown = ServerList.search(list.locations.orEmpty(), state.query)
-    if (list.locations != null && shown.isEmpty()) note(stringResource(R.string.locations_none_match), false)
-    LazyColumn(Modifier.weight(1f).padding(top = NovrinSpace.S12), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        items(shown, key = { it.name }) { loc ->
-            LocationRow(loc, loc.name == selected) { actions.pick(loc); onPicked() }
-        }
+    Row(Modifier.fillMaxWidth().padding(vertical = NovrinSpace.S12), horizontalArrangement = Arrangement.spacedBy(NovrinSpace.S8)) {
+        GhostButton(stringResource(R.string.profiles_import_file), onClick = actions.importFile)
+        GhostButton(stringResource(R.string.profiles_scan), onClick = actions.scanQr)
     }
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
-    // The 44 dp field is drawn inside a 48 dp row, so the clear button's touch target fits whole.
-    Row(
-        Modifier.fillMaxWidth().height(48.dp)
-            .drawBehind {
-                val inset = 2.dp.toPx()
-                val r = NovrinRadii.Search.toPx()
-                val fieldSize = size.copy(height = size.height - 2 * inset)
-                val topLeft = Offset(0f, inset)
-                val corner = CornerRadius(r, r)
-                drawRoundRect(Color(0x0FFFFFFF), topLeft, fieldSize, corner)
-                val half = .5.dp.toPx()
-                drawRoundRect(
-                    NovrinColors.Hairline, topLeft.copy(half, inset + half), fieldSize.copy(fieldSize.width - 2 * half, fieldSize.height - 2 * half),
-                    CornerRadius(r - half, r - half), style = Stroke(1.dp.toPx()),
-                )
-            }
-            .padding(start = NovrinSpace.S12, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlyphIcon(Glyph.Search, size = 16.dp, color = NovrinColors.Text3)
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text(stringResource(R.string.locations_search), style = NovrinType.Body.copy(color = NovrinColors.Text3))
-            BasicTextField(
-                query, onChange, Modifier.fillMaxWidth(), singleLine = true,
-                textStyle = NovrinType.Body, cursorBrush = SolidColor(NovrinColors.Focus),
-            )
-        }
-        if (query.isNotEmpty()) {
-            val clear = stringResource(R.string.locations_clear)
-            TouchTarget({ onChange("") }, clear) { indication ->
-                Box(Modifier.size(32.dp).clip(CircleShape).then(indication), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Close, size = 14.dp) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocationRow(loc: Location, selected: Boolean, onClick: () -> Unit) {
+private fun ProfileRow(p: Profile, selected: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(NovrinRadii.Row)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape)
-            .background(if (selected) Color(0x733554D1) else Color.Transparent, shape)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp),
+        Modifier.fillMaxWidth().clip(shape).background(if (selected) Color(0x733554D1) else Color.Transparent, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FlagDisc(flagEmoji(loc.countryCode), 40.dp)
-        Spacer(Modifier.width(NovrinSpace.S12))
-        Column(Modifier.weight(1f)) {
-            Text(loc.country, style = NovrinType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(loc.city, style = NovrinType.Caption.copy(color = NovrinColors.Text2), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier.weight(1f).heightIn(min = 56.dp).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProfileDisc(p.name, 40.dp)
+            Spacer(Modifier.width(NovrinSpace.S12))
+            Column(Modifier.weight(1f)) {
+                Text(p.name, style = NovrinType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.endpointHost, style = NovrinType.Caption.copy(color = NovrinColors.Text2), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Canvas(Modifier.size(20.dp)) {
+                val r = size.minDimension / 2f
+                if (selected) {
+                    drawCircle(NovrinColors.Ok, r - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+                    drawCircle(NovrinColors.Ok, r * .45f)
+                } else drawCircle(NovrinColors.DotRim, r - 1.dp.toPx(), style = Stroke(1.5.dp.toPx()))
+            }
         }
-        Canvas(Modifier.size(20.dp)) {
-            val r = size.minDimension / 2f
-            if (selected) {
-                drawCircle(NovrinColors.Ok, r - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
-                drawCircle(NovrinColors.Ok, r * .45f)
-            } else drawCircle(NovrinColors.DotRim, r - 1.dp.toPx(), style = Stroke(1.5.dp.toPx()))
-        }
+        SquareButton(Glyph.Close, stringResource(R.string.profile_remove_desc, p.name), onClick = onRemove)
     }
 }
 
@@ -678,19 +587,10 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(NovrinColors.ListDivider))
 
 @Composable
-private fun ColumnScope.SettingsContent(state: VpnScreenState, actions: VpnActions, onRemove: () -> Unit, onClose: () -> Unit) {
+private fun ColumnScope.SettingsContent(state: VpnScreenState, actions: VpnActions, onClose: () -> Unit) {
     SheetHeader(stringResource(R.string.settings), onClose)
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = NovrinSpace.S16)) {
         SettingsGroup {
-            SettingRow(
-                stringResource(R.string.key_heading),
-                stringResource(if (state.hasKey) R.string.key_saved else R.string.key_none),
-            ) { GhostButton(stringResource(if (state.hasKey) R.string.key_replace else R.string.key_import), onClick = actions.importKey) }
-            if (state.hasKey) {
-                Divider()
-                SettingRow(stringResource(R.string.key_remove), titleColor = NovrinColors.Bad, onClick = onRemove)
-            }
-            Divider()
             SettingRow(stringResource(R.string.killswitch_heading), stringResource(R.string.killswitch_text)) {
                 GhostButton(stringResource(R.string.killswitch_open), onClick = actions.openVpnSettings)
             }

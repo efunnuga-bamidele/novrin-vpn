@@ -1,13 +1,20 @@
 package org.novrin.vpn.core
 
 /** Why the VPN is down after a try; the app and the "open the app" notice say it in words. */
-enum class Failure { RECONNECT_OFF, NO_LAST_LOCATION, NO_KEY, NOT_LISTED, NO_NETWORK, TUNNEL }
+enum class Failure {
+    /** No profile imported yet. */
+    NO_PROFILE,
+    /** The profile asked for is no longer stored. */
+    PROFILE_GONE,
+    NO_NETWORK,
+    TUNNEL,
+}
 
 /** What the service is doing: shown by the app, the notification and the Quick Settings tile. */
 sealed interface VpnStatus {
     data object Down : VpnStatus
-    data class Connecting(val location: String) : VpnStatus
-    data class Connected(val location: String) : VpnStatus
+    data class Connecting(val profile: String) : VpnStatus
+    data class Connected(val profile: String) : VpnStatus
     data class Failed(val failure: Failure) : VpnStatus
 
     /** Up or on its way up: the tile shows on, a tap disconnects. */
@@ -16,13 +23,13 @@ sealed interface VpnStatus {
 
 /** What one start of the VPN service asks for. */
 sealed interface ServiceCommand {
-    data class Connect(val location: String) : ServiceCommand
-    /** The last location ("Reconnect to my last country"), asked for by the Quick Settings tile. */
+    data class Connect(val profileName: String) : ServiceCommand
+    /** Quick Connect's profile ([LastProfile.quickConnect]), asked for by the Quick Settings tile. */
     data object Quick : ServiceCommand
-    /** The last location, asked for by Android itself: always-on VPN (at boot too) or a restart. */
+    /** Quick Connect's profile, asked for by Android itself: always-on VPN (at boot too) or a restart. */
     data object AlwaysOn : ServiceCommand
     data object Disconnect : ServiceCommand
-    /** The service's own start during a location switch: keeps it a started service, does nothing else. */
+    /** The service's own start during a profile switch: keeps it a started service, does nothing else. */
     data object Stay : ServiceCommand
 }
 
@@ -41,10 +48,10 @@ object ServiceControl {
 
     /**
      * The command for a start with [action]. Any other action, or none, is Android starting the
-     * service itself (always-on VPN, or a restart): connect to the last location.
+     * service itself (always-on VPN, or a restart): Quick Connect.
      */
-    fun command(action: String?, location: String?): ServiceCommand = when (action) {
-        ACTION_CONNECT -> location?.let { ServiceCommand.Connect(it) } ?: ServiceCommand.Quick
+    fun command(action: String?, profile: String?): ServiceCommand = when (action) {
+        ACTION_CONNECT -> profile?.let { ServiceCommand.Connect(it) } ?: ServiceCommand.Quick
         ACTION_QUICK -> ServiceCommand.Quick
         ACTION_DISCONNECT -> ServiceCommand.Disconnect
         ACTION_STAY -> ServiceCommand.Stay
@@ -61,14 +68,15 @@ object ServiceControl {
      */
     fun openAppNotice(cmd: ServiceCommand, failure: Failure): Failure? = failure.takeIf { cmd !is ServiceCommand.Connect }
 
-    /** Quick Connect's answer as the service acts on it: a location, or stay down for this reason. */
-    fun target(quick: QuickConnect): Pair<Location?, Failure?> = when (quick) {
-        is QuickConnect.Connect -> quick.location to null
-        QuickConnect.ReconnectLastOff -> null to Failure.RECONNECT_OFF
-        QuickConnect.NoLastLocation -> null to Failure.NO_LAST_LOCATION
-        QuickConnect.NoKey -> null to Failure.NO_KEY
-        is QuickConnect.NotListed -> null to Failure.NOT_LISTED
+    /** Quick Connect's answer as the service acts on it: a profile, or stay down for this reason. */
+    fun target(quick: QuickConnect): Pair<Profile?, Failure?> = when (quick) {
+        is QuickConnect.Connect -> quick.profile to null
+        QuickConnect.NoProfile -> null to Failure.NO_PROFILE
     }
+
+    /** The profile named [name] for an explicit connect, or why not. */
+    fun target(name: String, profiles: List<Profile>): Pair<Profile?, Failure?> =
+        profiles.firstOrNull { it.name == name }?.let { it to null } ?: (null to (if (profiles.isEmpty()) Failure.NO_PROFILE else Failure.PROFILE_GONE))
 }
 
 enum class TileAction { DISCONNECT, CONNECT, OPEN_APP }
@@ -76,7 +84,7 @@ enum class TileAction { DISCONNECT, CONNECT, OPEN_APP }
 object TileDecision {
     /**
      * A tap on the Quick Settings tile: on → disconnect; off without Android's VPN consent, or
-     * with nothing Quick Connect can use → open the app; else connect to the last location.
+     * with nothing Quick Connect can use → open the app; else Quick Connect.
      */
     fun onTap(status: VpnStatus, hasConsent: Boolean, quick: () -> QuickConnect): TileAction = when {
         status.active -> TileAction.DISCONNECT

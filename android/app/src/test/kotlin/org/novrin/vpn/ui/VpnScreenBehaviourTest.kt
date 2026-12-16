@@ -6,12 +6,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,55 +33,108 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.novrin.vpn.core.Location
+import org.novrin.vpn.core.ConfResult
+import org.novrin.vpn.core.Fixtures
+import org.novrin.vpn.core.Profile
 import org.novrin.vpn.core.VpnStatus
+import org.novrin.vpn.core.WgConf
 import org.novrin.vpn.ui.look.NovrinTheme
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 
-/** What the VPN screen does, not how it looks: tile location, the reconnect switch, sheets, touch targets, the clock. */
+/**
+ * What the VPN screen does, not how it looks: the profile it shows, Connect and Disconnect, the
+ * reconnect switch, the Profiles sheet (pick, import, scan, remove), TalkBack, touch targets, the clock.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w390dp-h844dp-xxhdpi")
 class VpnScreenBehaviourTest {
     @get:Rule val rule = createComposeRule()
 
-    private val key = "A".repeat(43) + "="
-    private fun loc(country: String, city: String, code: String) =
-        Location(country, city, code, "${code.lowercase()}-x.prod.surfshark.com", key, 10.0)
-    private val list = listOf(loc("Germany", "Berlin", "DE"), loc("France", "Paris", "FR"))
-    private val berlin = "Germany – Berlin"
-    private val paris = "France – Paris"
-    private val base = VpnScreenState(
-        status = VpnStatus.Down, connectedAt = null, chosen = null, lastLocation = berlin, reconnectLast = true,
-        hasKey = true, nordInstalled = false, version = "1.0.0", list = ListState(list), query = "",
+    private fun profile(name: String, host: String): Profile = (
+        WgConf.parse(name, Fixtures.conf(peer = "PublicKey = ${Fixtures.newKey()}\nAllowedIPs = 0.0.0.0/0\nEndpoint = $host:51820"))
+            as ConfResult.Imported
+        ).profile
+    private val home = profile("home", "myhome.duckdns.org")
+    private val cabin = profile("cabin", "cabin.example.net")
+    private val empty = VpnScreenState(
+        status = VpnStatus.Down, connectedAt = null, profiles = emptyList(), chosen = null, lastProfile = null,
+        reconnectLast = true, version = "2.0.0",
     )
+    private val base = empty.copy(profiles = listOf(home, cabin), lastProfile = "home")
+
+    private val calls = mutableListOf<String>()
     private val toggled = mutableListOf<Boolean>()
-    private var refreshes = 0
-    private val actions = VpnActions({}, {}, {}, {}, { refreshes++ }, { toggled += it }, {}, {}, {}, {})
+    private val actions = VpnActions(
+        connect = { calls += "connect" },
+        disconnect = { calls += "disconnect" },
+        pick = { calls += "pick ${it.name}" },
+        setReconnectLast = { toggled += it },
+        importFile = { calls += "importFile" },
+        scanQr = { calls += "scanQr" },
+        remove = { calls += "remove $it" },
+        openVpnSettings = { calls += "openVpnSettings" },
+    )
 
     private fun show(state: VpnScreenState, sheet: Sheet = Sheet.None) =
         rule.setContent { NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState(), sheet) } }
 
     @Test
-    fun `the location tile shows the location in use while up or on its way, the picked one while down`() {
-        var state by mutableStateOf(base.copy(status = VpnStatus.Connected(paris), chosen = berlin))
+    fun `with no profile stored, Home says how to add one`() {
+        show(empty)
+        rule.onNodeWithText("Not connected").assertExists()
+        rule.onNodeWithText("None yet").assertExists()
+        rule.onNodeWithText("Add one from your Novrin Server").assertExists()
+        rule.onNodeWithText("Add your home server", substring = true).assertExists()
+    }
+
+    @Test
+    fun `down, Home shows the quick-connect profile and its server, and Connect connects`() {
+        show(base.copy(reconnectLast = true, lastProfile = "cabin"))
+        rule.onNodeWithText("cabin · cabin.example.net").assertExists()
+        rule.onNodeWithText("Connect").performClick()
+        assertEquals(listOf("connect"), calls)
+    }
+
+    @Test
+    fun `the profile shown is the one in use while up or on its way, the picked one while down`() {
+        var state by mutableStateOf(base.copy(status = VpnStatus.Connected("cabin"), chosen = "home"))
         rule.setContent { NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState()) } }
-        rule.onNodeWithText("France, Paris").assertExists()
-        rule.onAllNodesWithText("Germany, Berlin").assertCountEquals(0)
-        state = state.copy(status = VpnStatus.Connecting(paris))
-        rule.onNodeWithText("France, Paris").assertExists()
+        rule.onNodeWithText("Connected · cabin").assertExists()
+        rule.onNodeWithText("Server cabin.example.net").assertExists()
+        rule.onAllNodesWithText("myhome.duckdns.org").assertCountEquals(0)
+        state = state.copy(status = VpnStatus.Connecting("cabin"))
+        rule.onNodeWithText("Connecting…").assertExists()
+        rule.onNodeWithText("cabin · cabin.example.net").assertExists()
         state = state.copy(status = VpnStatus.Down)
-        rule.onNodeWithText("Germany, Berlin").assertExists()
-        rule.onAllNodesWithText("France, Paris").assertCountEquals(0)
+        rule.onNodeWithText("home · myhome.duckdns.org").assertExists()
+        rule.onAllNodesWithText("cabin.example.net").assertCountEquals(0)
+    }
+
+    @Test
+    fun `up, the button disconnects, and on its way it cancels`() {
+        var state by mutableStateOf(base.copy(status = VpnStatus.Connected("home"), connectedAt = SystemClock.elapsedRealtime()))
+        rule.setContent { NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState()) } }
+        rule.onNodeWithText("Disconnect").performClick()
+        state = state.copy(status = VpnStatus.Connecting("home"), connectedAt = null)
+        rule.onNodeWithText("Cancel").performClick()
+        assertEquals(listOf("disconnect", "disconnect"), calls)
+    }
+
+    @Test
+    fun `TalkBack hears the state line change`() {
+        show(base)
+        val title = rule.onNodeWithText("Not connected").fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Polite, title.config[SemanticsProperties.LiveRegion])
     }
 
     @Test
     fun `the whole reconnect tile is the switch, read with its label`() {
         show(base)
-        val row = rule.onNode(isToggleable() and hasText("Reconnect to my last country", substring = true))
+        val row = rule.onNode(isToggleable() and hasText("Reconnect to my last profile", substring = true))
         row.assertIsOn()
         row.performClick()
         assertEquals(listOf(false), toggled)
@@ -85,24 +142,56 @@ class VpnScreenBehaviourTest {
     }
 
     @Test
-    fun `buttons and switches are at least 48 dp`() {
-        val buttons = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button) or
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
-        show(base.copy(list = ListState(null, unavailable = true), query = "x"), Sheet.Location)
-        val small = rule.onAllNodes(buttons).fetchSemanticsNodes().filter { n ->
+    fun `the Profiles sheet lists the profiles as radio buttons, the shown one selected, and a pick picks`() {
+        show(base.copy(chosen = "cabin"), Sheet.Profiles)
+        val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        rule.onAllNodes(isSelectable() and radio).assertCountEquals(2)
+        rule.onNode(isSelectable() and hasText("cabin", substring = true)).assertIsSelected()
+        rule.onNode(isSelectable() and hasText("home", substring = true)).assertIsNotSelected().performClick()
+        assertEquals(listOf("pick home"), calls)
+    }
+
+    @Test
+    fun `the Profiles sheet imports a file and scans a QR code`() {
+        show(empty, Sheet.Profiles)
+        rule.onNodeWithText("Add your home server", substring = true).assertExists()
+        rule.onNodeWithText("Import file").performClick()
+        rule.onNodeWithText("Scan QR code").performClick()
+        assertEquals(listOf("importFile", "scanQr"), calls)
+    }
+
+    @Test
+    fun `remove asks first and removes only on confirm`() {
+        show(base, Sheet.Profiles)
+        rule.onNodeWithContentDescription("Remove cabin").performClick()
+        rule.onNodeWithText("Remove cabin?").assertExists()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onAllNodesWithText("Remove cabin?").assertCountEquals(0)
+        assertEquals(emptyList<String>(), calls)
+        rule.onNodeWithContentDescription("Remove cabin").performClick()
+        rule.onNodeWithText("Remove").performClick()
+        assertEquals(listOf("remove cabin"), calls)
+    }
+
+    @Test
+    fun `buttons, radio buttons and switches are at least 48 dp`() {
+        val targets = listOf(Role.Button, Role.Switch, Role.RadioButton)
+            .map { SemanticsMatcher.expectValue(SemanticsProperties.Role, it) }.reduce { a, b -> a or b }
+        show(base, Sheet.Profiles)
+        val nodes = rule.onAllNodes(targets).fetchSemanticsNodes()
+        val small = nodes.filter { n ->
             with(rule.density) { n.boundsInRoot.width < 48.dp.toPx() - 1 || n.boundsInRoot.height < 48.dp.toPx() - 1 }
         }
-        assertTrue(rule.onAllNodes(buttons).fetchSemanticsNodes().size >= 4)
+        assertTrue(nodes.size >= 6)
         assertEquals(emptyList<String>(), small.map { it.config.toString() })
     }
 
     @Test
-    fun `an open sheet hides what is behind it from TalkBack, the list sheet refreshes the list`() {
-        show(base, Sheet.Location)
+    fun `an open sheet hides what is behind it from TalkBack`() {
+        show(base, Sheet.Profiles)
         rule.onAllNodesWithText("Not connected").assertCountEquals(0)
-        rule.onNodeWithContentDescription("Close").assertExists()
-        rule.onNodeWithContentDescription("Refresh the list").performClick()
-        assertEquals(1, refreshes)
+        rule.onNodeWithContentDescription("Close").performClick()
+        rule.onNodeWithText("Not connected").assertExists()
     }
 
     private class Owner : LifecycleOwner {
@@ -124,7 +213,7 @@ class VpnScreenBehaviourTest {
     fun `the connected time ticks in the foreground and stops in the background`() {
         val owner = Owner()
         rule.mainClock.autoAdvance = false
-        val state = base.copy(status = VpnStatus.Connected(berlin), connectedAt = SystemClock.elapsedRealtime())
+        val state = base.copy(status = VpnStatus.Connected("home"), connectedAt = SystemClock.elapsedRealtime())
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 NovrinTheme(motion = false) { VpnScreen(state, actions, SnackbarHostState()) }

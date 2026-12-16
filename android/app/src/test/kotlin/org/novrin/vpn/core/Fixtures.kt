@@ -7,18 +7,12 @@ import java.util.Base64
 object Fixtures {
     fun newKey(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.let { Base64.getEncoder().encodeToString(it) }
 
-    fun serversJson(): String =
-        Fixtures::class.java.getResource("/servers.json")?.readText() ?: error("servers.json fixture missing")
+    fun conf(
+        key: String = newKey(),
+        extraInterface: String = "",
+        peer: String = "PublicKey = ${newKey()}\nAllowedIPs = 0.0.0.0/0\nEndpoint = home.example.net:51820",
+        dns: String = "10.8.0.1",
+    ) = "[Interface]\nPrivateKey = $key\nAddress = 10.8.0.2/24\nDNS = $dns\n$extraInterface\n\n[Peer]\n$peer\n"
 
-    fun conf(key: String, extraInterface: String = "", peer: String = "Endpoint = us-nyc.prod.surfshark.com:51820") = """
-        |[Interface]
-        |PrivateKey = $key
-        |Address = 10.14.0.2/16
-        |DNS = 162.252.172.57, 149.154.159.92
-        |$extraInterface
-        |[Peer]
-        |PublicKey = ${newKey()}
-        |AllowedIPs = 0.0.0.0/0
-        |$peer
-        |""".trimMargin()
+    fun profile(name: String = "Home"): Profile = (WgConf.parse(name, conf()) as ConfResult.Imported).profile
 }

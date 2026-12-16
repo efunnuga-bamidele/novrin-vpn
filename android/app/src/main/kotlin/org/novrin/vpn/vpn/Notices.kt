@@ -57,10 +57,8 @@ object Notices {
     }
 
     fun failureText(f: Failure): Int = when (f) {
-        Failure.RECONNECT_OFF -> R.string.failure_reconnect_off
-        Failure.NO_LAST_LOCATION -> R.string.failure_no_last_location
-        Failure.NO_KEY -> R.string.failure_no_key
-        Failure.NOT_LISTED -> R.string.failure_not_listed
+        Failure.NO_PROFILE -> R.string.failure_no_profile
+        Failure.PROFILE_GONE -> R.string.failure_profile_gone
         Failure.NO_NETWORK -> R.string.failure_no_network
         Failure.TUNNEL -> R.string.failure_tunnel
     }

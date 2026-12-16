@@ -6,7 +6,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import java.io.IOException
-import java.net.Inet4Address
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -18,14 +17,14 @@ import java.util.concurrent.TimeUnit
  */
 object Endpoint {
     /**
-     * An IPv4 address when there is one (Surfshark's tunnels are IPv4), else the first; null when
-     * none. Waits up to [waitSeconds] for a network to come up (always-on at boot).
+     * The first address the network's resolver gives (IPv4 or IPv6), null when none. Waits up
+     * to [waitSeconds] for a network to come up (always-on at boot).
      */
     fun resolve(context: Context, host: String, waitSeconds: Long): String? {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val network = underlying(cm, waitSeconds) ?: return null
         val addresses = try { network.getAllByName(host) } catch (_: IOException) { return null }
-        return (addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull())?.hostAddress
+        return addresses.firstOrNull()?.hostAddress
     }
 
     /**

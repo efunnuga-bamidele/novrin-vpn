@@ -13,12 +13,11 @@ import org.novrin.vpn.MainActivity
 import org.novrin.vpn.R
 import org.novrin.vpn.Stores
 import org.novrin.vpn.VpnState
-import org.novrin.vpn.core.LastLocation
+import org.novrin.vpn.core.LastProfile
 import org.novrin.vpn.core.ServiceControl
 import org.novrin.vpn.core.TileAction
 import org.novrin.vpn.core.TileDecision
 import org.novrin.vpn.core.VpnStatus
-import org.novrin.vpn.data.ServerListResult
 
 /** The Quick Settings tile: on while connected; a tap quick-connects or disconnects, or opens the app. */
 class QuickTileService : TileService() {
@@ -29,7 +28,7 @@ class QuickTileService : TileService() {
         val s = VpnState.status.value
         tile.state = if (s.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.subtitle = when (s) {
-            is VpnStatus.Connected -> s.location
+            is VpnStatus.Connected -> s.profile
             is VpnStatus.Connecting -> getString(R.string.status_connecting_short)
             else -> getString(R.string.status_disconnected)
         }
@@ -39,11 +38,10 @@ class QuickTileService : TileService() {
     override fun onClick() {
         val status = VpnState.status.value
         val consent = Stores.hasConsent(this)
-        // Quick Connect reads files and maybe the network: not on the main thread.
+        // Quick Connect reads files and the Keystore: not on the main thread.
         Thread {
             val action = TileDecision.onTap(status, consent) {
-                val locations = (Stores.servers(this).load() as? ServerListResult.Ok)?.locations.orEmpty()
-                LastLocation.quickConnect(Stores.lastLocation(this).load(), Stores.vault(this).hasKey(), locations)
+                LastProfile.quickConnect(Stores.lastProfile(this).load(), Stores.profiles(this).list())
             }
             Handler(Looper.getMainLooper()).post {
                 when (action) {

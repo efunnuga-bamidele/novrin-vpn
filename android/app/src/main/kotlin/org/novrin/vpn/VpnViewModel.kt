@@ -2,6 +2,7 @@ package org.novrin.vpn
 
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,110 +13,92 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.novrin.vpn.core.ConfResult
-import org.novrin.vpn.core.LastLocation
-import org.novrin.vpn.core.LastLocationState
-import org.novrin.vpn.core.Location
+import org.novrin.vpn.core.LastProfile
+import org.novrin.vpn.core.LastProfileState
+import org.novrin.vpn.core.Profile
 import org.novrin.vpn.core.ServiceControl
 import org.novrin.vpn.core.VpnStatus
-import org.novrin.vpn.core.SurfsharkConf
-import org.novrin.vpn.data.ServerListResult
-import org.novrin.vpn.data.ServerRepository
-import org.novrin.vpn.ui.confProblemText
+import org.novrin.vpn.core.WgConf
+import org.novrin.vpn.ui.importMessage
+import org.novrin.vpn.ui.inUse
+import org.novrin.vpn.ui.parseQr
 import org.novrin.vpn.vpn.Notices
 import org.novrin.vpn.vpn.NovrinVpnService
 
-/** The app's state across configuration changes; all file and network work runs off the main thread. */
+/** The app's state across configuration changes; all file and Keystore work runs off the main thread. */
 class VpnViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
 
-    var locations by mutableStateOf<List<Location>?>(null)
+    /** The imported server profiles, in import order. */
+    var profiles by mutableStateOf<List<Profile>>(emptyList())
         private set
-    var listFromCache by mutableStateOf(false)
+    /** "Reconnect to my last profile" and the profile last connected. */
+    var last by mutableStateOf(LastProfileState())
         private set
-    var listUnavailable by mutableStateOf(false)
-        private set
-    /** What failed the last time the list could not be loaded (null: the answer was not a list). */
-    var listError by mutableStateOf<IOException?>(null)
-        private set
-    var refreshing by mutableStateOf(false)
-        private set
-    var hasKey by mutableStateOf(false)
-        private set
-    var last by mutableStateOf(LastLocationState())
-        private set
-    var query by mutableStateOf("")
     /** A one-off message (string resource) for the snackbar. */
     var message by mutableStateOf<Int?>(null)
 
     init {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                hasKey = Stores.vault(ctx).hasKey()
-                last = Stores.lastLocation(ctx).load()
-            }
-            load { it.load() }
-        }
-        // The service records the last location when a connect succeeds: read it back then.
+        viewModelScope.launch { reload() }
+        // The service records the last profile when a connect succeeds: read it back then.
         viewModelScope.launch {
             VpnState.status.collect { s ->
-                if (s is VpnStatus.Connected) last = withContext(Dispatchers.IO) { Stores.lastLocation(ctx).load() }
+                if (s is VpnStatus.Connected) last = withContext(Dispatchers.IO) { Stores.lastProfile(ctx).load() }
             }
         }
     }
 
-    fun refresh() = viewModelScope.launch { load { it.refresh() } }
-
-    private suspend fun load(how: (ServerRepository) -> ServerListResult) {
-        if (refreshing) return
-        refreshing = true
-        try {
-            when (val r = withContext(Dispatchers.IO) { how(Stores.servers(ctx)) }) {
-                is ServerListResult.Ok -> { locations = r.locations; listFromCache = r.fromCache; listUnavailable = false }
-                is ServerListResult.Unavailable -> { listUnavailable = true; listError = r.error }
-            }
-        } finally {
-            refreshing = false
-        }
+    private suspend fun reload() {
+        val (p, l) = withContext(Dispatchers.IO) { Stores.profiles(ctx).list() to Stores.lastProfile(ctx).load() }
+        profiles = p
+        last = l
     }
 
-    /** Reads at most one byte past the limit, so a larger file is rejected without reading it all. */
-    fun import(uri: Uri) = viewModelScope.launch {
-        message = withContext(Dispatchers.IO) {
-            val bytes = try {
-                ctx.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(SurfsharkConf.MAX_BYTES + 1) }
+    private suspend fun store(parse: () -> ConfResult) {
+        message = withContext(Dispatchers.IO) { importMessage(parse()) { Stores.profiles(ctx).add(it) } }
+        reload()
+    }
+
+    /** A profile from wg-quick [text], named [name]. */
+    fun importText(name: String, text: String) = viewModelScope.launch { store { WgConf.parse(name, text) } }
+
+    /** A profile from a scanned QR code's text. */
+    fun importQr(text: String) = viewModelScope.launch { store { parseQr(text) } }
+
+    /** A .conf file; named after the file. Reads at most one byte past the limit, so a larger file is rejected without reading it all. */
+    fun importFile(uri: Uri) = viewModelScope.launch {
+        val read = withContext(Dispatchers.IO) {
+            try {
+                val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                ctx.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(WgConf.MAX_BYTES + 1) }
+                    ?.let { WgConf.nameFrom(name) to String(it, Charsets.UTF_8) }
             } catch (_: IOException) { null } catch (_: SecurityException) { null }
-            when (val r = bytes?.let { SurfsharkConf.parse(String(it, Charsets.UTF_8)) }) {
-                null -> R.string.import_unreadable
-                is ConfResult.Rejected -> confProblemText(r.problem)
-                is ConfResult.Imported -> if (Stores.vault(ctx).save(r.key)) { hasKey = true; R.string.key_imported } else R.string.import_failed
-            }
         }
+        if (read == null) message = R.string.import_unreadable else store { WgConf.parse(read.first, read.second) }
     }
 
-    fun removeKey() = viewModelScope.launch {
-        NovrinVpnService.start(ctx, ServiceControl.ACTION_DISCONNECT)
-        withContext(Dispatchers.IO) { Stores.vault(ctx).remove() }
-        hasKey = false
-        message = R.string.key_removed
+    /** Removes the profile named [name]; the VPN goes down first when it is up (or on its way) on it. */
+    fun remove(name: String) = viewModelScope.launch {
+        if (inUse(VpnState.status.value) == name) disconnect()
+        val removed = withContext(Dispatchers.IO) { Stores.profiles(ctx).remove(name) }
+        reload()
+        message = if (removed) R.string.profile_removed else R.string.remove_failed
     }
 
     fun setReconnectLast(on: Boolean) = viewModelScope.launch {
         last = last.copy(reconnectLast = on)
-        val state = last
-        withContext(Dispatchers.IO) { Stores.lastLocation(ctx).run { save(load().copy(reconnectLast = state.reconnectLast)) } }
+        withContext(Dispatchers.IO) { Stores.lastProfile(ctx).run { save(load().copy(reconnectLast = on)) } }
     }
 
-    fun connect(location: Location) {
-        NovrinVpnService.start(ctx, ServiceControl.ACTION_CONNECT, location.name)
-    }
+    fun connect(name: String) = NovrinVpnService.start(ctx, ServiceControl.ACTION_CONNECT, name)
 
     fun disconnect() = NovrinVpnService.start(ctx, ServiceControl.ACTION_DISCONNECT)
 
-    /** Quick Connect in the app: the last location, or a message saying what is missing (the app is already open). */
+    /** Quick Connect in the app: the last profile (or the first), or a message saying what is missing. */
     fun quickConnect() {
-        val q = LastLocation.quickConnect(last, hasKey, locations.orEmpty())
-        val (loc, failure) = ServiceControl.target(q)
-        if (loc != null) connect(loc) else message = Notices.failureText(failure!!)
+        val (profile, failure) = ServiceControl.target(LastProfile.quickConnect(last, profiles))
+        if (profile != null) connect(profile.name) else message = Notices.failureText(failure!!)
     }
 
     fun consentRefused() { message = R.string.consent_refused }

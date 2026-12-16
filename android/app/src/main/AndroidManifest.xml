@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Surfshark's public server list and the tunnel itself. No location, no analytics. -->
+    <!-- The tunnel to the user's own server. No location, no analytics. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Finds a network that is not a VPN to look up the server's name (vpn/Endpoint.kt). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -15,12 +15,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- Only NordVPN's package is looked up (the "Open NordVPN" card); no QUERY_ALL_PACKAGES. -->
-    <queries>
-        <package android:name="com.nordvpn.android" />
-    </queries>
+    <!-- Scan QR code: asked for only when the user taps it. A phone without a camera imports the file. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
-    <!-- No backups: the Surfshark key (encrypted, in noBackupFilesDir) never leaves the phone, and
+    <!-- No backups: the profiles and their keys (encrypted, in noBackupFilesDir) never leave the phone, and
          the data extraction rules exclude everything from cloud backup and device transfer too. -->
     <application
         android:allowBackup="false"

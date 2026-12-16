@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ControlTest {
-    private val berlin = Location("Germany", "Berlin", "DE", "de-ber.prod.surfshark.com", "${"B".repeat(43)}=", 1.0)
+    private val home = Fixtures.profile("Home")
 
     @Test
     fun `the app's actions map to their commands, anything else is the system's always-on start`() {
-        assertEquals(ServiceCommand.Connect("Germany – Berlin"), ServiceControl.command(ServiceControl.ACTION_CONNECT, "Germany – Berlin"))
+        assertEquals(ServiceCommand.Connect("Home"), ServiceControl.command(ServiceControl.ACTION_CONNECT, "Home"))
         assertEquals(ServiceCommand.Quick, ServiceControl.command(ServiceControl.ACTION_CONNECT, null))
         assertEquals(ServiceCommand.Quick, ServiceControl.command(ServiceControl.ACTION_QUICK, null))
         assertEquals(ServiceCommand.Disconnect, ServiceControl.command(ServiceControl.ACTION_DISCONNECT, "x"))
@@ -28,7 +28,7 @@ class ControlTest {
         for (f in Failure.entries) {
             assertEquals(f, ServiceControl.openAppNotice(ServiceCommand.AlwaysOn, f), "always-on, $f")
             assertEquals(f, ServiceControl.openAppNotice(ServiceCommand.Quick, f), "tile, $f")
-            assertEquals(null, ServiceControl.openAppNotice(ServiceCommand.Connect("Germany – Berlin"), f), "app, $f")
+            assertEquals(null, ServiceControl.openAppNotice(ServiceCommand.Connect("Home"), f), "app, $f")
         }
     }
 
@@ -36,16 +36,20 @@ class ControlTest {
     fun `the always-on start waits up to a minute for a network, the others a few seconds`() {
         assertEquals(60L, ServiceControl.networkWaitSeconds(ServiceCommand.AlwaysOn))
         assertEquals(5L, ServiceControl.networkWaitSeconds(ServiceCommand.Quick))
-        assertEquals(5L, ServiceControl.networkWaitSeconds(ServiceCommand.Connect("Germany – Berlin")))
+        assertEquals(5L, ServiceControl.networkWaitSeconds(ServiceCommand.Connect("Home")))
     }
 
     @Test
-    fun `quick connect either names a location or a reason to stay down`() {
-        assertEquals(berlin to null, ServiceControl.target(QuickConnect.Connect(berlin)))
-        assertEquals(null to Failure.RECONNECT_OFF, ServiceControl.target(QuickConnect.ReconnectLastOff))
-        assertEquals(null to Failure.NO_LAST_LOCATION, ServiceControl.target(QuickConnect.NoLastLocation))
-        assertEquals(null to Failure.NO_KEY, ServiceControl.target(QuickConnect.NoKey))
-        assertEquals(null to Failure.NOT_LISTED, ServiceControl.target(QuickConnect.NotListed("Mars – Base")))
+    fun `quick connect either names a profile or a reason to stay down`() {
+        assertEquals(home to null, ServiceControl.target(QuickConnect.Connect(home)))
+        assertEquals(null to Failure.NO_PROFILE, ServiceControl.target(QuickConnect.NoProfile))
+    }
+
+    @Test
+    fun `an explicit connect finds its profile, or says none is stored or it is gone`() {
+        assertEquals(home to null, ServiceControl.target("Home", listOf(home)))
+        assertEquals(null to Failure.PROFILE_GONE, ServiceControl.target("Office", listOf(home)))
+        assertEquals(null to Failure.NO_PROFILE, ServiceControl.target("Home", emptyList()))
     }
 
     @Test
@@ -62,10 +66,8 @@ class ControlTest {
         assertEquals(TileAction.DISCONNECT, TileDecision.onTap(VpnStatus.Connected("a"), true, never))
         assertEquals(TileAction.DISCONNECT, TileDecision.onTap(VpnStatus.Connecting("a"), false, never))
         assertEquals(TileAction.OPEN_APP, TileDecision.onTap(VpnStatus.Down, false, never))
-        assertEquals(TileAction.CONNECT, TileDecision.onTap(VpnStatus.Down, true) { QuickConnect.Connect(berlin) })
-        assertEquals(TileAction.CONNECT, TileDecision.onTap(VpnStatus.Failed(Failure.TUNNEL), true) { QuickConnect.Connect(berlin) })
-        for (q in listOf(QuickConnect.ReconnectLastOff, QuickConnect.NoLastLocation, QuickConnect.NoKey, QuickConnect.NotListed("x"))) {
-            assertEquals(TileAction.OPEN_APP, TileDecision.onTap(VpnStatus.Down, true) { q })
-        }
+        assertEquals(TileAction.CONNECT, TileDecision.onTap(VpnStatus.Down, true) { QuickConnect.Connect(home) })
+        assertEquals(TileAction.CONNECT, TileDecision.onTap(VpnStatus.Failed(Failure.TUNNEL), true) { QuickConnect.Connect(home) })
+        assertEquals(TileAction.OPEN_APP, TileDecision.onTap(VpnStatus.Down, true) { QuickConnect.NoProfile })
     }
 }

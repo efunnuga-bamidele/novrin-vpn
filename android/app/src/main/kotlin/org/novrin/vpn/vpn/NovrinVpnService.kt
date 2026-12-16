@@ -15,13 +15,11 @@ import org.novrin.vpn.R
 import org.novrin.vpn.Stores
 import org.novrin.vpn.VpnState
 import org.novrin.vpn.core.Failure
-import org.novrin.vpn.core.LastLocation
-import org.novrin.vpn.core.Location
+import org.novrin.vpn.core.LastProfile
 import org.novrin.vpn.core.ServiceCommand
 import org.novrin.vpn.core.ServiceControl
 import org.novrin.vpn.core.TunnelConfig
 import org.novrin.vpn.core.VpnStatus
-import org.novrin.vpn.data.ServerListResult
 
 /**
  * The app's VpnService. It extends the WireGuard library's GoBackend.VpnService (whose own manifest
@@ -47,7 +45,7 @@ class NovrinVpnService : GoBackend.VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        when (val cmd = ServiceControl.command(intent?.action, intent?.getStringExtra(EXTRA_LOCATION))) {
+        when (val cmd = ServiceControl.command(intent?.action, intent?.getStringExtra(EXTRA_PROFILE))) {
             ServiceCommand.Disconnect -> worker.execute { down(); stop() }
             ServiceCommand.Stay -> Unit
             else -> {
@@ -64,31 +62,24 @@ class NovrinVpnService : GoBackend.VpnService() {
     )
 
     private fun connect(cmd: ServiceCommand) {
-        val repo = Stores.servers(this)
-        val locations = (repo.load() as? ServerListResult.Ok)?.locations.orEmpty()
-        val store = Stores.lastLocation(this)
-        val vault = Stores.vault(this)
-        val location: Location? = when (cmd) {
-            is ServiceCommand.Connect -> locations.firstOrNull { it.name == cmd.location } ?: return fail(Failure.NOT_LISTED, cmd)
-            else -> {
-                val (loc, failure) = ServiceControl.target(LastLocation.quickConnect(store.load(), vault.hasKey(), locations))
-                if (failure != null) return fail(failure, cmd)
-                loc
-            }
+        val profiles = Stores.profiles(this).list()
+        val store = Stores.lastProfile(this)
+        val (profile, failure) = when (cmd) {
+            is ServiceCommand.Connect -> ServiceControl.target(cmd.profileName, profiles)
+            else -> ServiceControl.target(LastProfile.quickConnect(store.load(), profiles))
         }
-        val key = vault.load() ?: return fail(Failure.NO_KEY, cmd)
-        location!!
-        VpnState.set(this, VpnStatus.Connecting(location.name))
-        foreground(getString(R.string.status_connecting, location.name))
-        val address = Endpoint.resolve(this, location.host, ServiceControl.networkWaitSeconds(cmd)) ?: return fail(Failure.NO_NETWORK, cmd)
+        if (profile == null) return fail(failure ?: Failure.NO_PROFILE, cmd)
+        VpnState.set(this, VpnStatus.Connecting(profile.name))
+        foreground(getString(R.string.status_connecting, profile.name))
+        val address = Endpoint.resolve(this, profile.endpointHost, ServiceControl.networkWaitSeconds(cmd)) ?: return fail(Failure.NO_NETWORK, cmd)
         try {
-            bringUp(Config.parse(TunnelConfig.build(key, location, address).byteInputStream()))
+            bringUp(Config.parse(TunnelConfig.build(profile, address).byteInputStream()))
         } catch (_: Exception) {
             return fail(Failure.TUNNEL, cmd)
         }
-        store.save(store.load().remember(location))
-        VpnState.set(this, VpnStatus.Connected(location.name))
-        foreground(getString(R.string.status_connected, location.name))
+        store.save(store.load().remember(profile))
+        VpnState.set(this, VpnStatus.Connected(profile.name))
+        foreground(getString(R.string.status_connected, profile.name))
     }
 
     /**
@@ -149,11 +140,12 @@ class NovrinVpnService : GoBackend.VpnService() {
     }
 
     companion object {
-        const val EXTRA_LOCATION = "org.novrin.vpn.extra.LOCATION"
+        const val EXTRA_PROFILE = "org.novrin.vpn.extra.PROFILE"
 
-        fun start(c: Context, action: String, location: String? = null) {
+        /** [profile]: the profile's name, for [ServiceControl.ACTION_CONNECT]. */
+        fun start(c: Context, action: String, profile: String? = null) {
             val i = Intent(c, NovrinVpnService::class.java).setAction(action)
-            if (location != null) i.putExtra(EXTRA_LOCATION, location)
+            if (profile != null) i.putExtra(EXTRA_PROFILE, profile)
             if (action == ServiceControl.ACTION_DISCONNECT) c.startService(i) else c.startForegroundService(i)
         }
     }
