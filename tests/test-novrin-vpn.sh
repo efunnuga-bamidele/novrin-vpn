@@ -42,7 +42,8 @@ case "$*" in
         cp "$6" "${STATE}/imported.conf"
         echo "Connection '$(basename "$6" .conf)' (12345678-1234-1234-1234-123456789abc) successfully added." ;;
     "connection modify "*) [[ "$4" == connection.id ]] && echo "$5:wireguard" >> "${STATE}/nm-profiles" ;;
-    "connection delete id "*) grep -vxF "$4:wireguard" "${STATE}/nm-profiles" > "${STATE}/nm-profiles.new"
+    "connection delete id "*) [[ -e "${STATE}/nm-delete-fail" ]] && exit 1
+        grep -vxF "$4:wireguard" "${STATE}/nm-profiles" > "${STATE}/nm-profiles.new"
         grep -lxF "id=$4" "${NOVRIN_VPN_TEST_ROOT}"/etc/NetworkManager/system-connections/*.nmconnection 2>/dev/null | xargs -r rm -f --
         mv "${STATE}/nm-profiles.new" "${STATE}/nm-profiles" ;;
 esac
@@ -159,6 +160,12 @@ run status >/dev/null 2>&1
 [[ -e "${OLDKEY}" && -e "${OLDLIST}" && -e "${OLDSINCE}" && -e "${CHOICE}" ]] && cmp -s "${CONFF}" "${WORK}/conf.before" \
     && ! grep -qE '^(shred|pkexec|nmcli connection delete)' "${LOG}"
 result "migration runs once: at config_version=2 nothing is deleted, dropped or asked" $?
+rm -f "${OLDKEY}" "${OLDLIST}" "${OLDSINCE}" "${CHOICE}"
+old_1x; touch "${STATE}/nm-delete-fail"; run status >/dev/null 2>&1; rc1=$?; v1="$(grep -c '^config_version=' "${CONFF}")"
+rm -f "${STATE}/nm-delete-fail"; : > "${LOG}"; run status >/dev/null 2>&1
+[[ ${rc1} -eq 0 && "${v1}" -eq 0 ]] && grep -qx 'config_version=2' "${CONFF}" && grep -qx 'nmcli connection delete id Surfshark Auto' "${LOG}" \
+    && [[ "$(cat "${STATE}/nm-profiles")" == $'Novrin home:wireguard\nOffice:wireguard' ]]
+result "migration is not marked done while the Surfshark profiles could not be deleted; the next run retries" $?
 rm -f "${OLDKEY}" "${OLDLIST}" "${OLDSINCE}" "${CHOICE}"
 
 # --- import ------------------------------------------------------------------------------------
@@ -312,6 +319,11 @@ result "a lookup that finds nothing: connect goes ahead with the last address an
 : > "${STATE}/nm-active"; : > "${LOG}"; run connect cabin.v2 >/dev/null 2>&1; rc=$?
 [[ ${rc} -eq 0 ]] && ! grep -q '^pkexec' "${LOG}" && [[ "$(up)" == cabin.v2 ]]
 result "connect to a profile with an address (kill switch off) looks nothing up and asks nothing" $?
+# A second user: their own list does not have the profile, the helper's list does.
+setup_connect 198.51.100.20; helper refresh >/dev/null 2>&1; rm -f "${LISTF}"; echo 198.51.100.23 > "${STATE}/lookup-addr"
+: > "${LOG}"; run connect home >/dev/null 2>&1; rc=$?
+[[ ${rc} -eq 0 && "$(ep_home)" == 198.51.100.23:51820 ]] && before 'pkexec /usr/libexec/novrin-vpn-killswitch refresh' 'nmcli connection up id Novrin home'
+result "connect refreshes from the helper's list of server names, though this user never imported the profile" $?
 setup_connect 198.51.100.20; touch "${STATE}/pkexec-deny"; out="$(run connect home 2>&1)"; rc=$?
 [[ ${rc} -eq 0 && "$(up)" == home ]] && grep -q 'warning: your server.s address was not looked up again' <<< "${out}"
 result "connect (kill switch off) still connects when the helper is refused, with a warning" $?

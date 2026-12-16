@@ -36,6 +36,7 @@ if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_
 KS_FLAG="${ROOT}/etc/novrin/vpn/killswitch-on"
 KS_STATE="${ROOT}/run/novrin-vpn/state"  # what the helper really loaded: loaded|fallback|off
 AUTOCONNECT="${ROOT}/etc/novrin/vpn/autoconnect"
+HOSTS="${ROOT}/etc/novrin/vpn/endpoint-hosts"  # the helper's names of every Novrin profile's server
 EDITION="${ROOT}/usr/share/novrin/edition"
 CONF="${XDG_CONFIG_HOME:-${HOME}/.config}/novrin/vpn.conf"
 DATA="${XDG_DATA_HOME:-${HOME}/.local/share}/novrin/vpn"
@@ -79,23 +80,25 @@ conf_set() {  # KEY VALUE, or KEY alone to drop it
 
 # --- Migration from 1.x (removes the old providers' data; runs once) -----------------------------
 migrate() {
-    local old n
+    local old n removed=0
     [[ "$(conf_get config_version)" == 2 ]] && return 0
     # 1.x kept a Surfshark key, server list and timer; they are deleted, the key shredded.
     old="${XDG_DATA_HOME:-${HOME}/.local/share}/novrin/vpn/surfshark-key.conf"
     [[ -e "${old}" ]] && { shred -u -- "${old}" 2>/dev/null || rm -f -- "${old}"; }
     rm -f -- "${XDG_CACHE_HOME:-${HOME}/.cache}/novrin/vpn/surfshark-servers.json" "${RUNTIME}/surfshark-since"
     for n in last_provider last_target surfshark_auto; do conf_set "${n}" || return 0; done  # 1.x choices
-    # 1.x's Surfshark profiles are removed completely.
+    # 1.x's Surfshark profiles are removed completely; until they are (nmcli can refuse, as on a
+    # first run outside a session), config_version stays below 2 and the next run tries again.
     if command -v nmcli >/dev/null 2>&1; then
         while IFS= read -r n; do
-            ${LONG} nmcli connection delete id "${n}" >/dev/null 2>&1 || err "could not remove the old profile ${n}"
+            ${LONG} nmcli connection delete id "${n}" >/dev/null 2>&1 || { err "could not remove the old profile ${n}"; removed=1; }
         done < <(${T} nmcli -t -f NAME,TYPE connection show 2>/dev/null | sed -n 's/^\(Surfshark .*\):wireguard$/\1/p')
     fi
     # An open Wi-Fi choice of NordVPN or Surfshark no longer means anything.
     if [[ -f "${AUTOCONNECT}" ]] && grep -qE '^provider=(nordvpn|surfshark)$' "${AUTOCONNECT}"; then
         helper autoconnect clear || err "the old open Wi-Fi choice is still saved"
     fi
+    [[ ${removed} -eq 0 ]] || return 0
     conf_set config_version 2
 }
 
@@ -260,7 +263,9 @@ connect() {  # [NAME]
     ep="$(endpoint_of "${name}")"
     if [[ -e "${KS_FLAG}" ]]; then
         helper refresh || { err "The kill switch did not pick up your server's address, so the VPN cannot connect."; return 1; }
-    elif [[ "${ep%:*}" =~ [A-Za-z] && "${ep%:*}" != \[* ]]; then
+    # A profile this user did not import (another user did): the helper's own list, of every user's
+    # profiles, says whether any server is a name.
+    elif [[ "${ep%:*}" =~ [A-Za-z] && "${ep%:*}" != \[* ]] || [[ -z "${ep}" && -s "${HOSTS}" ]]; then
         helper refresh || err "warning: your server's address was not looked up again; using the one NetworkManager has."
     fi
     ${LONG} nmcli connection up id "${PREFIX}${name}" >/dev/null 2>&1 || { err "${name} could not connect. Is your home server on and reachable?"; return 1; }
