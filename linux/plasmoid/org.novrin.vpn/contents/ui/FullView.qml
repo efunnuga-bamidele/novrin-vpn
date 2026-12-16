@@ -1004,6 +1004,11 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     text: i18n("The code holds the device's key, so it is deleted when you press Done.")
                 }
+                Note {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: i18n("The device's setup file stays in ~/.local/share/novrin-server/wireguard/%1.conf. Delete it once the phone has it.", view.store.deviceName)
+                }
                 PillButton {
                     Layout.alignment: Qt.AlignHCenter
                     primary: true

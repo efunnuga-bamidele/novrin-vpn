@@ -138,6 +138,8 @@ bad.forEach(b => console.log("    " + b));
 process.exit(bad.length ? 1 : 0);
 JS
 result "add a device: plain-word errors; the QR sheet shows qr=, and Done, Escape or close run forget-qr" $?
+grep -qF 'i18n("The device'"'"'s setup file stays in ~/.local/share/novrin-server/wireguard/%1.conf. Delete it once the phone has it.", view.store.deviceName)' "${UI}/FullView.qml"
+result "the QR sheet says where the device's setup file stays, to delete once the phone has it" $?
 
 # The Reconnect tile's switch "Reconnect to my last profile" runs novrin-vpn reconnect-last on|off;
 # Auto-connect on open Wi-Fi is a switch on its own tile.
