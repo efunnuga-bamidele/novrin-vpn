@@ -618,6 +618,22 @@ result "polkit: no password for on, refresh and autoconnect set NAME; off and au
 grep -q '<action id="org.novrin.vpn.manage">' "${RUNTIME}/polkit/org.novrin.vpn.policy" \
     && grep -q '<annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/novrin-vpn-killswitch</annotate>' "${RUNTIME}/polkit/org.novrin.vpn.policy"
 result "polkit action org.novrin.vpn.manage runs only the kill switch helper" $?
+python3 - "${RUNTIME}/polkit/org.novrin.vpn.policy" <<'PY'
+import sys, xml.etree.ElementTree as ET
+acts = {a.get("id"): a for a in ET.parse(sys.argv[1]).getroot().iter("action")}
+r = acts.get("org.novrin.vpn.refresh")
+ok = r is not None
+if ok:
+    notes = {n.get("key"): n.text for n in r.iter("annotate")}
+    d = {c.tag: c.text for c in r.find("defaults")}
+    ok = (notes.get("org.freedesktop.policykit.exec.path") == "/usr/libexec/novrin-vpn-killswitch"
+          and notes.get("org.freedesktop.policykit.exec.argv1") == "refresh"
+          and d == {"allow_any": "no", "allow_inactive": "no", "allow_active": "yes"})
+m = acts.get("org.novrin.vpn.manage")
+ok = ok and m is not None and "org.freedesktop.policykit.exec.argv1" not in {n.get("key") for n in m.iter("annotate")}
+sys.exit(0 if ok else 1)
+PY
+result "polkit: refresh has its own action, no password for anyone at the machine, nothing remote or inactive" $?
 
 # --- helper: open Wi-Fi choice and arguments --------------------------------------------------
 helper autoconnect set _cabin.v2-b; rc1=$?

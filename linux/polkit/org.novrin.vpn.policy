@@ -13,4 +13,19 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/novrin-vpn-killswitch</annotate>
   </action>
+  <!-- Re-resolving the home server's address only narrows what the kill switch lets through, so
+       anyone at the machine may do it without a password. pkexec picks this action for
+       "novrin-vpn-killswitch refresh" because its exec.argv1 matches; the manage action
+       (and the rules file) still covers every other command. -->
+  <action id="org.novrin.vpn.refresh">
+    <description>Look up your Novrin VPN server's current address</description>
+    <message>Authentication is required to look up your Novrin VPN server's current address</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/novrin-vpn-killswitch</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">refresh</annotate>
+  </action>
 </policyconfig>
