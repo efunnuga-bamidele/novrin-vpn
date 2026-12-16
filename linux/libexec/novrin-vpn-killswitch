@@ -1,38 +1,48 @@
 #!/usr/bin/bash
 # novrin-vpn-killswitch: Novrin VPN's root helper.
-#   on                                  kill switch for Surfshark profiles: an nftables table
+#   on                                  kill switch for the Novrin profiles: an nftables table
 #                                       (inet novrin_killswitch) drops every outbound packet that
 #                                       does not leave through a VPN tunnel, now and at every boot
 #   off                                 remove the table and the boot flag
 #   restore                             at boot (novrin-vpn-killswitch.service, as root): put the
 #                                       table back when the flag is set
-#   autoconnect set nordvpn|surfshark [TARGET]
-#                                       the VPN that the open Wi-Fi dispatcher connects
-#                                       (61-novrin-vpn-untrusted): a root-owned copy of one
-#                                       person's choice, so the dispatcher never reads a home folder
+#   refresh                             look up each Novrin profile's home server again, pin the
+#                                       profile's endpoint to the address found, and re-render the
+#                                       table when the kill switch is on (see "Home address")
+#   autoconnect set PROFILE             the profile the open Wi-Fi dispatcher brings up
+#                                       (61-novrin-vpn-untrusted): a root-owned copy of one person's
+#                                       choice ("profile=NAME"), so the dispatcher never reads a home
 #   autoconnect clear                   the dispatcher connects nothing
-# Never blocked: loopback (and the local resolver 127.0.0.53), VPN tunnels (wg*, tun*, nordlynx;
-# wg* covers the Surfshark devices wgssN and wgssauto), the LAN, DHCP, Tailscale (tailscale0,
-# 100.64.0.0/10, its own marked connections), Waydroid (waydroid0), and UDP 51820 to the WireGuard
-# endpoints of the Surfshark profiles whose device is wgssN or wgssauto, so a tunnel can come up.
-# Endpoints are read here, as root, from NetworkManager's keyfiles; only the endpoint and device
-# lines are read, never a key. A profile's device name never opens anything by itself.
-# DNS (TCP and UDP 53 and 853) to a LAN address is dropped unless it leaves through a tunnel, so
-# the router never sees a lookup; the local resolver on 127.0.0.53 keeps working.
+# Never blocked: loopback (and the local resolver 127.0.0.53), VPN tunnels (wg*, tun*; wg* covers
+# the Novrin devices wgnvN), the LAN, DHCP, Tailscale (tailscale0, 100.64.0.0/10, its own marked
+# connections), Waydroid (waydroid0), and UDP to each Novrin profile's endpoint address on that
+# profile's own port. Endpoints are read here, as root, from NetworkManager's keyfiles of profiles
+# named "Novrin ..." on a wgnvN device; only id, uuid, type, device and endpoint lines, never a key.
+# Home address: the endpoint is the user's own server, usually a DuckDNS name whose address
+# changes. NetworkManager would look the name up itself, but with the kill switch on that lookup is
+# blocked, so "refresh" (run by "novrin-vpn connect" before the tunnel comes up) looks it up here:
+# one A query per name, to the system's upstream servers, from a socket carrying MARK, which only
+# root can set (SO_MARK needs CAP_NET_ADMIN), and the table lets exactly those packets out (UDP 53).
+# So the server's name is the one lookup that leaves in the clear; every other lookup stays
+# blocked. The address replaces the endpoint in the keyfile (the name is kept in endpoint-hosts),
+# and the table allows only that address, on that port. Trade-off: the upstream resolver (often
+# the router) sees the server's name at each connect; a failed lookup keeps the last address.
+# DNS (TCP and UDP 53 and 853) to a LAN address is otherwise dropped unless it leaves through a
+# tunnel, so the router never sees a lookup; the local resolver on 127.0.0.53 keeps working.
 # Routed traffic (VMs, containers, Waydroid) is not sent by this machine, so the output chain never
-# sees it: the forward chain lets it out only through a VPN tunnel, Tailscale or to the LAN, and
-# lets replies back in, so Waydroid keeps working through the tunnel.
+# sees it: the forward chain lets it out only through a VPN tunnel, Tailscale or to the LAN.
 # When nftables refuses the full rules, a closed set without any endpoint is loaded instead, so
 # the kill switch fails closed. /run/novrin-vpn/state says what is loaded: loaded, fallback
 # (closed, no endpoints) or off; "novrin-vpn status" reads it.
 # From a normal user every command goes through pkexec (polkit action org.novrin.vpn.manage):
-# active local administrators need no password for "on" and "autoconnect set", and their password
-# for "off" and "autoconnect clear".
+# active local administrators need no password for "on", "refresh" and "autoconnect set", and
+# their password for "off" and "autoconnect clear".
 # Exit status: 0 done, 1 failed or refused, 2 unknown command.
 set -uo pipefail
 
 SELF=/usr/libexec/novrin-vpn-killswitch
 TABLE=novrin_killswitch
+MARK=0x004e5600  # the lookup's packets; clear of Tailscale's 0x00ff0000 bits
 # Tests point every file path into a temporary folder and act as root there. A root process never
 # honours this (pkexec clears the environment anyway), so it cannot redirect a root write.
 ROOT=""
@@ -40,15 +50,16 @@ if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_
 STATE_DIR="${ROOT}/etc/novrin/vpn"
 FLAG="${STATE_DIR}/killswitch-on"
 AUTOCONNECT="${STATE_DIR}/autoconnect"
+HOSTS="${STATE_DIR}/endpoint-hosts"  # UUID<TAB>NAME:PORT of each profile whose server is a name
 NM_CONNECTIONS="${ROOT}/etc/NetworkManager/system-connections"
 RULESET="${ROOT}/run/novrin-vpn/killswitch.nft"
 LOADED="${ROOT}/run/novrin-vpn/state"
-TARGET_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'
+NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'
+HOST_RE='^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
 
 usage() {
-    echo "usage: novrin-vpn-killswitch on|off|restore" >&2
-    echo "       novrin-vpn-killswitch autoconnect set nordvpn|surfshark [TARGET]" >&2
-    echo "       novrin-vpn-killswitch autoconnect clear" >&2
+    echo "usage: novrin-vpn-killswitch on|off|restore|refresh" >&2
+    echo "       novrin-vpn-killswitch autoconnect set PROFILE | autoconnect clear" >&2
     exit 2
 }
 err() { echo "novrin-vpn-killswitch: $*" >&2; }
@@ -58,59 +69,131 @@ as_root() {  # run this whole command again as root through pkexec, unless alrea
     exec pkexec "${SELF}" "$@"
 }
 
-# --- Surfshark profiles -----------------------------------------------------------------------
-surfshark_endpoints() {  # "HOST:PORT" of each peer of each Surfshark profile on a wgssN/wgssauto device
+# --- Novrin profiles --------------------------------------------------------------------------
+keyfiles() {  # "FILE<TAB>UUID" of each Novrin profile on a wgnvN device (any other device opens nothing)
     local f
     for f in "${NM_CONNECTIONS}"/*.nmconnection; do
         [[ -f "${f}" ]] || continue
-        # Only three keys of [connection] and the peers' endpoint= are read; nothing else is printed.
-        # A profile on any other device (a user's "Surfshark x" on wlp2s0) opens nothing.
-        awk '
+        awk -v f="${f}" '
             /^\[/ { section = $0; next }
             section == "[connection]" && /^id=/ { id = substr($0, 4) }
+            section == "[connection]" && /^uuid=/ { uuid = substr($0, 6) }
             section == "[connection]" && /^type=/ { type = substr($0, 6) }
             section == "[connection]" && /^interface-name=/ { dev = substr($0, 16) }
-            section ~ /^\[wireguard-peer\./ && /^endpoint=/ { ep[n++] = substr($0, 10) }
-            END {
-                if (type != "wireguard" || id !~ /^Surfshark / || dev !~ /^wgss([0-9]+|auto)$/) exit
-                for (i = 0; i < n; i++) print ep[i]
-            }' "${f}"
+            END { if (type == "wireguard" && id ~ /^Novrin / && dev ~ /^wgnv[0-9]+$/ && uuid ~ /^[0-9a-f-]+$/) print f "\t" uuid }' "${f}"
     done
 }
-# Each "HOST:PORT" in, one line out: "ip daddr A" or "ip6 daddr A" for an IPv4 or bracketed IPv6
-# address on port 51820 (Python's ipaddress: no leading zeros, no zone, no short forms such as
-# [cafe]), else "bad".
+peer_endpoints() { awk '/^\[/ { s = $0; next } s ~ /^\[wireguard-peer\./ && /^endpoint=/ { print substr($0, 10) }' "$1"; }
+endpoints() { local f uuid; while IFS=$'\t' read -r f uuid; do peer_endpoints "${f}"; done < <(keyfiles); }
+# Each "HOST:PORT" in, one line out: "ip daddr A udp dport P" or "ip6 daddr A udp dport P" for an
+# IPv4 or bracketed IPv6 address and a port 1-65535 (Python's ipaddress: no leading zeros, no zone,
+# no short forms such as [cafe]), else "bad".
 read -r -d '' ENDPOINT_PY <<'PY'
 import ipaddress, re, sys
 for line in sys.stdin:
-    v = line.rstrip("\n")
-    host, sep, port = v.rpartition(":")
+    host, sep, port = line.rstrip("\n").rpartition(":")
     out = "bad"
     try:
-        if sep and port == "51820":
+        if sep and re.fullmatch(r"[1-9][0-9]{0,4}", port) and int(port) <= 65535:
             if re.fullmatch(r"\[[0-9A-Fa-f:]{2,39}\]", host):
-                out = "ip6 daddr " + str(ipaddress.IPv6Address(host[1:-1]))
+                out = "ip6 daddr " + str(ipaddress.IPv6Address(host[1:-1])) + " udp dport " + port
             elif re.fullmatch(r"[0-9.]{7,15}", host):
-                out = "ip daddr " + str(ipaddress.IPv4Address(host))
+                out = "ip daddr " + str(ipaddress.IPv4Address(host)) + " udp dport " + port
     except ValueError:
         pass
     print(out, flush=True)
 PY
+# NAME MARK in, its first IPv4 address out (exit 1 when none): one A query over UDP from a socket
+# marked MARK, to each upstream server in turn (systemd-resolved's list, else /etc/resolv.conf).
+read -r -d '' LOOKUP_PY <<'PY'
+import ipaddress, random, socket, struct, sys
+name, mark = sys.argv[1], int(sys.argv[2], 16)
+servers = []
+for path in ("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"):
+    try:
+        for w in (l.split() for l in open(path)):
+            if len(w) >= 2 and w[0] == "nameserver":
+                a = ipaddress.ip_address(w[1].split("%")[0])
+                if a.version == 4 and not a.is_loopback and str(a) not in servers:
+                    servers.append(str(a))
+    except (OSError, ValueError):
+        pass
+    if servers:
+        break
+qid = random.randrange(65536)
+q = struct.pack(">6H", qid, 0x0100, 1, 0, 0, 0)
+q += b"".join(bytes([len(p)]) + p.encode("ascii") for p in name.split(".")) + b"\0" + struct.pack(">HH", 1, 1)
+def skip(r, i):  # past one (possibly compressed) name
+    while r[i] and r[i] < 0xC0:
+        i += r[i] + 1
+    return i + (2 if r[i] else 1)
+for server in servers:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_MARK", 36), mark)
+        s.settimeout(3)
+        s.sendto(q, (server, 53))
+        r, peer = s.recvfrom(4096)
+        if peer[0] != server or struct.unpack(">H", r[:2])[0] != qid:
+            continue
+        i = len(q)
+        for _ in range(struct.unpack(">H", r[6:8])[0]):
+            i = skip(r, i)
+            typ, cls, _ttl, ln = struct.unpack(">HHIH", r[i:i + 10])
+            i += 10
+            if typ == 1 and cls == 1 and ln == 4:
+                print(socket.inet_ntoa(r[i:i + 4]))
+                sys.exit(0)
+            i += ln
+    except (OSError, IndexError, struct.error):
+        continue
+sys.exit(1)
+PY
+lookup() {  # NAME: its address. Tests stand in for the network (never honoured as root).
+    if [[ -n "${ROOT}" && -n "${NOVRIN_VPN_TEST_LOOKUP:-}" ]]; then "${NOVRIN_VPN_TEST_LOOKUP}" "$1"; return; fi
+    python3 -I -c "${LOOKUP_PY}" "$1" "${MARK}" 2>/dev/null
+}
+refresh() {  # pin each profile's endpoint to its server name's current address
+    local f uuid ep host port addr changed=0 tmp
+    mkdir -p "${STATE_DIR}" || return 1
+    while IFS=$'\t' read -r f uuid; do
+        ep="$(peer_endpoints "${f}" | head -n 1)"; host="${ep%:*}"; port="${ep##*:}"
+        if [[ "${host}" =~ ${HOST_RE} && ! "${host}" =~ ^[0-9.]+$ ]]; then  # a name: kept for next time
+            { { grep -v "^${uuid}"$'\t' "${HOSTS}" 2>/dev/null; printf '%s\t%s\n' "${uuid}" "${ep}"; } > "${HOSTS}.new" \
+                && mv -f "${HOSTS}.new" "${HOSTS}"; } || return 1
+        fi
+        ep="$(awk -F'\t' -v u="${uuid}" '$1 == u { h = $2 } END { print h }' "${HOSTS}" 2>/dev/null)"
+        [[ -n "${ep}" ]] || continue  # an address of its own: nothing to look up
+        host="${ep%:*}"; port="${ep##*:}"
+        [[ "${host}" =~ ${HOST_RE} && "${port}" =~ ^[1-9][0-9]{0,4}$ && "${port}" -le 65535 ]] || continue
+        if ! addr="$(lookup "${host}")" || [[ ! "${addr}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            err "could not look up ${host}; its last address stays"; continue
+        fi
+        grep -qx "endpoint=${addr}:${port}" "${f}" && continue
+        tmp="$(mktemp "${f}.XXXXXX")" || return 1
+        { awk -v ep="${addr}:${port}" '/^\[/ { s = $0 } s ~ /^\[wireguard-peer\./ && /^endpoint=/ { print "endpoint=" ep; next } { print }' "${f}" > "${tmp}" \
+            && chmod 0600 "${tmp}" && mv -f "${tmp}" "${f}"; } || { rm -f "${tmp}"; return 1; }
+        changed=1
+    done < <(keyfiles)
+    if (( changed )); then nmcli connection reload >/dev/null 2>&1 || err "NetworkManager did not reload the profiles"; fi
+    [[ -e "${FLAG}" ]] || return 0
+    load
+}
 
 # --- The table --------------------------------------------------------------------------------
 ruleset() {  # [closed]: the whole nftables transaction (create, delete, define); closed: no endpoints
     local value rule
-    local -a endpoints=()
+    local -a allowed=()
     local LAN4='10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255'
     local LAN6='fe80::/10, fc00::/7, ff02::/16'
     if [[ "${1:-}" != closed ]]; then
         while IFS= read -r value && IFS= read -r rule <&3; do
             if [[ "${rule}" == "ip daddr "* || "${rule}" == "ip6 daddr "* ]]; then
-                endpoints+=("${rule} udp dport 51820")
+                allowed+=("${rule}")
             else
-                err "a Surfshark profile's endpoint (${value}) is not an IP address on port 51820; it stays blocked"
+                err "a Novrin profile's endpoint (${value}) is not an address and port; it stays blocked"
             fi
-        done < <(surfshark_endpoints) 3< <(surfshark_endpoints | python3 -I -c "${ENDPOINT_PY}")
+        done < <(endpoints) 3< <(endpoints | python3 -I -c "${ENDPOINT_PY}")
     fi
     cat <<EOF
 # Novrin VPN kill switch, written by "novrin-vpn-killswitch on". Removed by "off".
@@ -124,12 +207,12 @@ table inet ${TABLE} {
 		ip daddr 127.0.0.53 tcp dport 53 accept comment "local DNS resolver"
 		oifname "wg*" accept comment "VPN tunnel"
 		oifname "tun*" accept comment "VPN tunnel"
-		oifname "nordlynx" accept comment "VPN tunnel"
 		oifname "tailscale0" accept comment "Tailscale"
 		ip daddr 100.64.0.0/10 accept comment "Tailscale"
 		ip6 daddr fd7a:115c:a1e0::/48 accept comment "Tailscale"
 		meta mark and 0x00ff0000 == 0x00080000 accept comment "Tailscale's own connections"
 		oifname "waydroid0" accept comment "Waydroid"
+		meta mark ${MARK} udp dport 53 accept comment "the helper's lookup of the home server"
 		ip daddr { ${LAN4} } meta l4proto { tcp, udp } th dport { 53, 853 } drop comment "DNS outside the VPN"
 		ip6 daddr { ${LAN6} } meta l4proto { tcp, udp } th dport { 53, 853 } drop comment "DNS outside the VPN"
 		ip daddr { ${LAN4} } accept comment "LAN"
@@ -137,8 +220,8 @@ table inet ${TABLE} {
 		udp sport 68 udp dport 67 accept comment "DHCP"
 		udp sport 546 udp dport 547 accept comment "DHCPv6"
 EOF
-    for value in "${endpoints[@]}"; do
-        printf '\t\t%s accept comment "Surfshark endpoint"\n' "${value}"
+    for value in "${allowed[@]}"; do
+        printf '\t\t%s accept comment "Novrin endpoint"\n' "${value}"
     done
     cat <<EOF
 	}
@@ -147,7 +230,6 @@ EOF
 		ct state established,related accept comment "replies"
 		oifname "wg*" accept comment "routed through a VPN tunnel"
 		oifname "tun*" accept comment "routed through a VPN tunnel"
-		oifname "nordlynx" accept comment "routed through a VPN tunnel"
 		oifname "tailscale0" accept comment "routed to Tailscale"
 		ip daddr { ${LAN4} } accept comment "routed to the LAN"
 		ip6 daddr { ${LAN6} } accept comment "routed to the LAN"
@@ -174,7 +256,7 @@ load() {  # write the ruleset and load it; nft applies it whole or not at all. F
         if nft -f "${RULESET}"; then
             if [[ "${mode}" == full ]]; then record loaded; return 0; fi
             record fallback
-            err "the kill switch is on but closed: every Surfshark server stays blocked until the rules load whole"
+            err "the kill switch is on but closed: every server stays blocked until the rules load whole"
             return 1
         fi
         [[ "${mode}" == full ]] && err "nftables refused the kill switch rules; loading them without any endpoint"
@@ -199,19 +281,18 @@ killswitch_off() {  # the flag goes first, so a restart clears the table even if
     ! nft list table inet "${TABLE}" >/dev/null 2>&1 || { err "the kill switch table is still there"; return 1; }
     record off
 }
-
-# --- Open Wi-Fi choice ------------------------------------------------------------------------
-autoconnect_set() {  # provider [target]
+autoconnect_set() {  # PROFILE
     local tmp
     mkdir -p "${STATE_DIR}" || return 1
     tmp="$(mktemp "${STATE_DIR}/.autoconnect.XXXXXX")" || return 1
-    { printf 'provider=%s\ntarget=%s\n' "$1" "${2:-}" > "${tmp}" && chmod 0644 "${tmp}" && mv -f "${tmp}" "${AUTOCONNECT}"; } \
+    { printf 'profile=%s\n' "$1" > "${tmp}" && chmod 0644 "${tmp}" && mv -f "${tmp}" "${AUTOCONNECT}"; } \
         || { rm -f "${tmp}"; err "could not write ${AUTOCONNECT}"; return 1; }
 }
 
 case "${1:-}" in
     on) [[ $# -eq 1 ]] || usage; as_root "$@"; killswitch_on ;;
     off) [[ $# -eq 1 ]] || usage; as_root "$@"; killswitch_off ;;
+    refresh) [[ $# -eq 1 ]] || usage; as_root "$@"; refresh ;;
     restore)
         [[ $# -eq 1 ]] || usage
         [[ "${EUID}" -eq 0 || -n "${ROOT}" ]] || { err "restore runs as root at boot"; exit 1; }
@@ -219,12 +300,7 @@ case "${1:-}" in
         load ;;
     autoconnect)
         case "${2:-}" in
-            set)
-                [[ $# -eq 3 || $# -eq 4 ]] || usage
-                [[ "$3" == nordvpn || "$3" == surfshark ]] || usage
-                [[ $# -eq 3 || "$4" =~ ${TARGET_RE} ]] || usage
-                [[ "$3" == nordvpn || $# -eq 4 ]] || usage  # a Surfshark choice names its profile
-                as_root "$@"; autoconnect_set "$3" "${4:-}" ;;
+            set) [[ $# -eq 3 && "$3" =~ ${NAME_RE} ]] || usage; as_root "$@"; autoconnect_set "$3" ;;
             clear) [[ $# -eq 2 ]] || usage; as_root "$@"; rm -f "${AUTOCONNECT}" ;;
             *) usage ;;
         esac ;;
