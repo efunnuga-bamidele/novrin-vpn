@@ -41,7 +41,7 @@ PlasmoidItem {
                     mode: "off"
                     overline: "Off"
                     headline: "Not connected"
-                    subline: "Selected: Germany, Berlin"
+                    subline: "Profile: Home"
                 }
                 Item {
                     id: tiles
@@ -53,12 +53,12 @@ PlasmoidItem {
                         x: 0; y: 0
                         width: 2 * tiles.cell + tiles.spacing; height: 110
                         tokens: sheet.tokens
-                        title: "Location"
+                        title: "Server"
                         emblem: sheet.img("emblem-location")
-                        status: "Server picked automatically"
+                        status: "On"
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Germany, Berlin"
+                            text: "Home"
                             color: sheet.tokens.textPrimary
                             font.family: sheet.tokens.fontFamily
                             font.pixelSize: 18
@@ -69,17 +69,17 @@ PlasmoidItem {
                         x: 2 * (tiles.cell + tiles.spacing); y: 0
                         width: tiles.cell; height: 110
                         tokens: sheet.tokens
-                        title: "Surfshark key"
+                        title: "Profiles"
                         emblem: sheet.img("emblem-key")
-                        status: "Imported"; statusKind: "ok"; statusLarge: true
+                        status: "2 profiles"; statusKind: "ok"; statusLarge: true
                     }
                     Kit.GlassTile {
                         x: 0; y: 110 + tiles.spacing
                         width: tiles.cell; height: 110
                         tokens: sheet.tokens
-                        title: "Reconnect to my last country"
+                        title: "Reconnect to my last profile"
                         emblem: sheet.img("emblem-refresh")
-                        status: "Last: Germany"
+                        status: "Last: Home"
                         Kit.NovrinSwitch { tokens: sheet.tokens; anchors.right: parent.right; anchors.bottom: parent.bottom; checked: true }
                     }
                     Kit.GlassTile {
@@ -95,9 +95,9 @@ PlasmoidItem {
                         x: 2 * (tiles.cell + tiles.spacing); y: 110 + tiles.spacing
                         width: tiles.cell; height: 110
                         tokens: sheet.tokens
-                        title: "NordVPN"
-                        emblem: sheet.img("emblem-external-link")
-                        status: "Uses its own app"
+                        title: "Devices"
+                        emblem: sheet.img("emblem-key")
+                        status: "2 devices"
                     }
                 }
                 Item {
@@ -112,7 +112,7 @@ PlasmoidItem {
                     mode: "connecting"
                     overline: "Connecting"
                     headline: "Connecting…"
-                    subline: "Germany, Berlin"
+                    subline: "Exit: home.example.net"
                     Repeater {
                         model: ["Finding the server", "Starting the tunnel"]
                         delegate: Rectangle {
@@ -136,8 +136,8 @@ PlasmoidItem {
                     tokens: sheet.tokens
                     mode: "connected"
                     overline: "Connected"
-                    headline: "Connected · Germany, Berlin"
-                    subline: "Traffic goes through Germany"
+                    headline: "Connected · Home"
+                    subline: "Exit: home.example.net"
                     detail: "WireGuard · connected for 00:03"
                 }
                 Row {

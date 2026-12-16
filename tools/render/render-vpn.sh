@@ -5,9 +5,10 @@
 # Dev only: not packaged into the RPM, not run by CI.
 #
 # Usage: tools/render/render-vpn.sh OUTDIR [PREFIX]
-#   writes OUTDIR/PREFIXoff.png, …connecting, …connected (the app window's Connect page), …blocked,
-#   …locations, …providers, …settings (its other pages) and …popup-off, …popup-connected (the tray
-#   popup) and …focus (connected, five Tab presses: the Location tile with the focus ring).
+#   writes OUTDIR/PREFIXempty.png (no profiles yet), …disconnected, …connecting, …connected (the app
+#   window's Home), …blocked, …profiles, …settings (its sheets), …server and …server-local (the
+#   server PC's Home), …add-device-qr (a device just added: its QR sheet), …popup-off,
+#   …popup-connected, …popup-server (the tray popup) and …focus (connected, five Tab presses).
 #   PREFIX defaults to "vpn-desktop-".
 #   tools/render/render-vpn.sh OUTDIR PREFIX kit renders only the design kit's sheet
 #   (tools/render/KitGallery.qml) to OUTDIR/PREFIXkit.png.
@@ -21,6 +22,7 @@
 # Look: RENDER_SCHEME (colour scheme, default NovrinEmber), RENDER_PLASMA_THEME (default novrin),
 # RENDER_ICON_THEME (default NovrinEmber), RENDER_FONT (default Inter,10).
 # One render by hand: tools/render/render-vpn.sh OUTDIR "" STATE [--page N] [--mode popup] [--size WxH] [--tab N]
+#   [--add-device NAME]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "${HERE}/../.." && pwd)"
@@ -102,14 +104,18 @@ if [[ $# -ge 3 ]]; then  # one render by hand
     grab "$3" --state "$3" "${@:4}"
     exit
 fi
-grab off --state off
+grab empty --state empty
+grab disconnected --state off
 grab connecting --state connecting
 grab connected --state connected
 grab blocked --state blocked
-grab locations --state connected --page 1
-grab providers --state off --page 2
-grab settings --state off --page 3
+grab profiles --state connected --page 1
+grab settings --state off --page 2
+grab server --state server
+grab server-local --state server-local
+grab add-device-qr --state server --add-device Phone
 grab popup-off --state off --mode popup --size 396x0
 grab popup-connected --state connected --mode popup --size 396x0
+grab popup-server --state server-local --mode popup --size 396x0
 grab focus --state connected --tab 5
 ls "${OUT}/${PREFIX}"*.png

@@ -7,7 +7,7 @@
             }
         ],
         "Category": "Online Services",
-        "Description": "Novrin VPN: connect NordVPN or Surfshark, pick a location, and turn on the kill switch",
+        "Description": "Novrin VPN: connect to your own Novrin Server, at home or away, and turn on the kill switch",
         "Icon": "network-vpn-symbolic",
         "Id": "org.novrin.vpn",
         "License": "MIT",
