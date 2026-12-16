@@ -372,7 +372,7 @@ setup_connect 198.51.100.20; keyfile office.nmconnection Office 12121212-3434-56
 helper refresh; rc=$?
 [[ ${rc} -eq 0 && "$(ep_home)" == 198.51.100.20:51820 && "$(stat -c %a "${NMDIR}/home.nmconnection")" == 600 ]] \
     && grep -qxF "private-key=${KEY}" "${NMDIR}/home.nmconnection" && grep -qx 'nmcli connection reload' "${LOG}" \
-    && [[ "$(cat "${HOSTS}")" == "$(printf '%s\tmyhome.duckdns.org:51820' "${UUID_HOME}")" ]]
+    && [[ "$(cat "${HOSTS}")" == "$(printf '%s\tmyhome.duckdns.org:51820\t198.51.100.20:51820' "${UUID_HOME}")" ]]
 result "refresh writes the address found into the keyfile (0600, key kept), keeps the name, reloads NetworkManager" $?
 [[ "$(grep -c '^lookup ' "${LOG}")" -eq 1 ]] && grep -qx 'endpoint=office.example.com:51820' "${NMDIR}/office.nmconnection" \
     && grep -qx 'endpoint=203.0.113.7:51821' "${NMDIR}/cabin.nmconnection"
@@ -404,6 +404,13 @@ result "refresh with the kill switch on first lets the lookup reach the DNS serv
 result "refresh with the same DNS servers loads the table once, after the lookup" $?
 resolvers
 ks_off
+setup_connect 198.51.100.20; helper refresh; sed -i 's/^endpoint=.*/endpoint=203.0.113.99:51820/' "${NMDIR}/home.nmconnection"
+: > "${LOG}"; helper refresh; rc=$?
+[[ ${rc} -eq 0 && "$(ep_home)" == 203.0.113.99:51820 ]] && ! grep -q '^lookup ' "${LOG}" && ! grep -q "^${UUID_HOME}" "${HOSTS}"
+result "refresh keeps an address the user wrote over the pinned one, and forgets the server's name" $?
+setup_connect 198.51.100.20; helper refresh; printf '9999\tgone.duckdns.org:51820\t192.0.2.5:51820\n' >> "${HOSTS}"; helper refresh; rc=$?
+[[ ${rc} -eq 0 && "$(cat "${HOSTS}")" == "$(printf '%s\tmyhome.duckdns.org:51820\t198.51.100.20:51820' "${UUID_HOME}")" ]]
+result "refresh forgets the names of profiles that are gone" $?
 mkdir -p "${WORK}/py"; cat > "${WORK}/py/python3" <<'BODY'; chmod +x "${WORK}/py/python3"  # logs, finds nothing
 #!/usr/bin/bash
 echo "python3 $*" >> "${CALLS}"; exit 1

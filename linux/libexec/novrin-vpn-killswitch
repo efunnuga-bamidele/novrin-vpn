@@ -50,7 +50,9 @@ if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then ROOT="${NOVRIN_
 STATE_DIR="${ROOT}/etc/novrin/vpn"
 FLAG="${STATE_DIR}/killswitch-on"
 AUTOCONNECT="${STATE_DIR}/autoconnect"
-HOSTS="${STATE_DIR}/endpoint-hosts"  # UUID<TAB>NAME:PORT of each profile whose server is a name
+# UUID<TAB>NAME:PORT<TAB>ADDRESS:PORT of each profile whose server is a name, with the address last
+# pinned (empty until a lookup works). A keyfile endpoint that is neither is the user's own edit.
+HOSTS="${STATE_DIR}/endpoint-hosts"
 NM_CONNECTIONS="${ROOT}/etc/NetworkManager/system-connections"
 RULESET="${ROOT}/run/novrin-vpn/killswitch.nft"
 LOADED="${ROOT}/run/novrin-vpn/state"
@@ -215,30 +217,41 @@ lookup_rule() {  # the table's rule for the lookup: marked, UDP 53, only to the 
     if [[ -z "${servers}" ]]; then echo "# no upstream DNS server: the helper's lookup stays blocked"; return; fi
     echo "meta mark ${MARK} ip daddr { ${servers} } udp dport 53 accept comment \"the helper's lookup of the home server\""
 }
+hosts_line() {  # UUID [NAME:PORT [PINNED]]: UUID's line in endpoint-hosts becomes this (none: dropped)
+    { { grep -v "^$1"$'\t' "${HOSTS}" 2>/dev/null || :; [[ $# -lt 2 ]] || printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}"; } \
+        > "${HOSTS}.new" && mv -f "${HOSTS}.new" "${HOSTS}"; } || return 1
+}
 refresh() {  # pin each profile's endpoint to its server name's current address
-    local f uuid ep host port addr changed=0 tmp
+    local f uuid ep host port addr pinned uuids=" " changed=0 tmp
     mkdir -p "${STATE_DIR}" || return 1
     # The table lets the lookup reach only the servers it was rendered with; a new network brings others.
     if [[ -e "${FLAG}" ]] && ! grep -qxF $'\t\t'"$(lookup_rule)" "${RULESET}" 2>/dev/null; then load; fi
     while IFS=$'\t' read -r f uuid; do
-        ep="$(peer_endpoints "${f}" | head -n 1)"; host="${ep%:*}"; port="${ep##*:}"
+        uuids+="${uuid} "
+        ep="$(peer_endpoints "${f}" | head -n 1)"; host="${ep%:*}"
+        pinned="$(awk -F'\t' -v u="${uuid}" '$1 == u { p = $3; n = 1 } END { if (n) print "line " p }' "${HOSTS}" 2>/dev/null)"
         if [[ "${host}" =~ ${HOST_RE} && ! "${host}" =~ ^[0-9.]+$ ]]; then  # a name: kept for next time
-            { { grep -v "^${uuid}"$'\t' "${HOSTS}" 2>/dev/null; printf '%s\t%s\n' "${uuid}" "${ep}"; } > "${HOSTS}.new" \
-                && mv -f "${HOSTS}.new" "${HOSTS}"; } || return 1
+            hosts_line "${uuid}" "${ep}" || return 1
+        elif [[ -n "${pinned}" && "${ep}" != "${pinned#line }" ]]; then  # not the address pinned last: the user's
+            hosts_line "${uuid}" || return 1; continue
         fi
-        ep="$(awk -F'\t' -v u="${uuid}" '$1 == u { h = $2 } END { print h }' "${HOSTS}" 2>/dev/null)"
+        ep=""; pinned=""; IFS=$'\t' read -r ep pinned < <(awk -F'\t' -v u="${uuid}" '$1 == u { print $2 "\t" $3 }' "${HOSTS}" 2>/dev/null)
         [[ -n "${ep}" ]] || continue  # an address of its own: nothing to look up
         host="${ep%:*}"; port="${ep##*:}"
         [[ "${host}" =~ ${HOST_RE} && "${port}" =~ ^[1-9][0-9]{0,4}$ && "${port}" -le 65535 ]] || continue
         if ! addr="$(lookup "${host}")" || [[ ! "${addr}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
             err "could not look up ${host}; its last address stays"; continue
         fi
+        [[ "${pinned}" == "${addr}:${port}" ]] || hosts_line "${uuid}" "${ep}" "${addr}:${port}" || return 1
         grep -qx "endpoint=${addr}:${port}" "${f}" && continue
         tmp="$(mktemp "${f}.XXXXXX")" || return 1
         { awk -v ep="${addr}:${port}" '/^\[/ { s = $0 } s ~ /^\[wireguard-peer\./ && /^endpoint=/ { print "endpoint=" ep; next } { print }' "${f}" > "${tmp}" \
             && chmod 0600 "${tmp}" && mv -f "${tmp}" "${f}"; } || { rm -f "${tmp}"; return 1; }
         changed=1
     done < <(keyfiles)
+    if [[ -e "${HOSTS}" ]]; then  # profiles that are gone
+        { awk -F'\t' -v keep="${uuids}" 'index(keep, " " $1 " ")' "${HOSTS}" > "${HOSTS}.new" && mv -f "${HOSTS}.new" "${HOSTS}"; } || return 1
+    fi
     if (( changed )); then nmcli connection reload >/dev/null 2>&1 || err "NetworkManager did not reload the profiles"; fi
     [[ -e "${FLAG}" ]] || return 0
     load
