@@ -20,11 +20,15 @@ class StylesTest {
     )
 
     /**
-     * The backdrop's base stops (where the text sits). The glows peak in the window corners, under
-     * the status and navigation bars, so they are checked at half strength.
+     * The glows' strength where text sits closest to their corners: the app bar takes about 78% of
+     * the top-left glow, the first content row 55 to 60% (the full peak is under the status bar).
      */
+    private val textGlow = .8f
+
+    /** The backdrop's base stops, and each glow at [textGlow] over the stop beneath it. */
     private fun backdrops(p: StylePalette) =
-        p.base + p.glowA.copy(alpha = p.glowA.alpha / 2).compositeOver(p.base[0]) + p.glowB.copy(alpha = p.glowB.alpha / 2).compositeOver(p.base[2])
+        p.base + p.glowA.copy(alpha = p.glowA.alpha * textGlow).compositeOver(p.base[0]) +
+            p.glowB.copy(alpha = p.glowB.alpha * textGlow).compositeOver(p.base[2])
 
     @Test
     fun `text and status colours reach 4,5 to 1 on every style's backdrop`() {
