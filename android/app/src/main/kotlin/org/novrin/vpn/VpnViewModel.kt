@@ -19,6 +19,7 @@ import org.novrin.vpn.core.Profile
 import org.novrin.vpn.core.ServiceControl
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.core.WgConf
+import org.novrin.vpn.data.RemoveResult
 import org.novrin.vpn.ui.importMessage
 import org.novrin.vpn.ui.inUse
 import org.novrin.vpn.ui.look.NovrinStyle
@@ -32,6 +33,9 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The imported server profiles, in import order. */
     var profiles by mutableStateOf<List<Profile>>(emptyList())
+        private set
+    /** The stored profiles are there but cannot be opened now (the Keystore failing): not the same as none. */
+    var unreadable by mutableStateOf(false)
         private set
     /** "Reconnect to my last profile" and the profile last connected. */
     var last by mutableStateOf(LastProfileState())
@@ -54,7 +58,8 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun reload() {
         val (p, l) = withContext(Dispatchers.IO) { Stores.profiles(ctx).list() to Stores.lastProfile(ctx).load() }
-        profiles = p
+        profiles = p.orEmpty()
+        unreadable = p == null
         last = l
         style = withContext(Dispatchers.IO) { Stores.style(ctx).load() }
     }
@@ -77,7 +82,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
                 val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                 ctx.contentResolver.openInputStream(uri)?.use { it.readNBytesCompat(WgConf.MAX_BYTES + 1) }
-                    ?.let { WgConf.nameFrom(name) to String(it, Charsets.UTF_8) }
+                    ?.let { WgConf.nameFrom(name) to WgConf.decode(it) }
             } catch (_: IOException) { null } catch (_: SecurityException) { null }
         }
         if (read == null) message = R.string.import_unreadable else store { WgConf.parse(read.first, read.second) }
@@ -88,7 +93,11 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         if (inUse(VpnState.status.value) == name) disconnect()
         val removed = withContext(Dispatchers.IO) { Stores.profiles(ctx).remove(name) }
         reload()
-        message = if (removed) R.string.profile_removed else R.string.remove_failed
+        message = when (removed) {
+            RemoveResult.REMOVED -> R.string.profile_removed
+            RemoveResult.FAILED -> R.string.remove_failed
+            RemoveResult.UNREADABLE -> R.string.profiles_unreadable
+        }
     }
 
     fun setStyle(s: NovrinStyle) = viewModelScope.launch {

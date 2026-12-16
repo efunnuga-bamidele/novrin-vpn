@@ -152,6 +152,13 @@ class VpnScreenBehaviourTest {
     }
 
     @Test
+    fun `stored profiles that cannot be opened now are said so, not shown as none`() {
+        show(empty.copy(profilesUnreadable = true), Sheet.Profiles)
+        rule.onNodeWithText("Your saved profiles can't be opened right now", substring = true).assertExists()
+        rule.onNodeWithText("Add your home server", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `the Profiles sheet imports a file and scans a QR code`() {
         show(empty, Sheet.Profiles)
         rule.onNodeWithText("Add your home server", substring = true).assertExists()

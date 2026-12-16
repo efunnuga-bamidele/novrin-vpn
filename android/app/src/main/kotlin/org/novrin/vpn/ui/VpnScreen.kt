@@ -140,6 +140,8 @@ data class VpnScreenState(
     val lastProfile: String?,
     val reconnectLast: Boolean,
     val version: String,
+    /** The stored profiles cannot be opened now: say so, not the empty state. */
+    val profilesUnreadable: Boolean = false,
 )
 
 class VpnActions(
@@ -158,6 +160,9 @@ class VpnActions(
 )
 
 enum class Sheet { None, Profiles, Settings, KillSwitch }
+
+/** With no profile to show: how to add one, or that the stored ones cannot be opened now. */
+internal fun emptyText(state: VpnScreenState): Int = if (state.profilesUnreadable) R.string.profiles_unreadable else R.string.profiles_empty
 
 /** The profile the tunnel is up on or on its way to; null while it is down. */
 internal fun inUse(status: VpnStatus): String? = when (status) {
@@ -372,7 +377,7 @@ private fun Hero(state: VpnScreenState, shown: Profile?, expanded: Boolean) {
                         Text(stringResource(Notices.failureText(status.failure)), style = line.copy(color = NovrinColors.Attention))
                         Spacer(Modifier.height(4.dp))
                     }
-                    if (shown != null) server(shown) else Text(stringResource(R.string.profiles_empty), style = line)
+                    if (shown != null) server(shown) else Text(stringResource(emptyText(state)), style = line)
                 }
             }
         }
@@ -522,7 +527,7 @@ private fun ColumnScope.ProfilesContent(
 ) {
     SheetHeader(stringResource(R.string.profiles_heading), onClose)
     if (state.profiles.isEmpty()) {
-        Text(stringResource(R.string.profiles_empty), Modifier.padding(bottom = NovrinSpace.S12), style = NovrinType.Body.copy(color = NovrinColors.Text2))
+        Text(stringResource(emptyText(state)), Modifier.padding(bottom = NovrinSpace.S12), style = NovrinType.Body.copy(color = NovrinColors.Text2))
     }
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         items(state.profiles, key = { it.name }) { p ->

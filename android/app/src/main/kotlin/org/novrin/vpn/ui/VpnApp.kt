@@ -77,12 +77,13 @@ fun VpnApp(vm: VpnViewModel) {
         lastProfile = vm.last.profile,
         reconnectLast = vm.last.reconnectLast,
         version = version,
+        profilesUnreadable = vm.unreadable,
     )
     val actions = VpnActions(
         connect = {
             val target = chosen?.takeIf { n -> vm.profiles.any { it.name == n } }
             when {
-                vm.profiles.isEmpty() -> vm.message = R.string.failure_no_profile
+                vm.profiles.isEmpty() -> vm.message = if (vm.unreadable) R.string.profiles_unreadable else R.string.failure_no_profile
                 target != null -> withConsent { vm.connect(target) }
                 else -> withConsent { vm.quickConnect() }
             }

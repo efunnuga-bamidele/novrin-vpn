@@ -17,6 +17,7 @@ fun confProblemText(p: ConfProblem): Int = when (p) {
     ConfProblem.BAD_DNS -> R.string.conf_bad_dns
     ConfProblem.BAD_MTU -> R.string.conf_bad_mtu
     ConfProblem.NO_PEER -> R.string.conf_no_peer
+    ConfProblem.MULTIPLE_PEERS -> R.string.conf_multiple_peers
     ConfProblem.BAD_PUBLIC_KEY -> R.string.conf_bad_public_key
     ConfProblem.BAD_PRESHARED_KEY -> R.string.conf_bad_preshared_key
     ConfProblem.BAD_ALLOWED_IPS -> R.string.conf_bad_allowed_ips
@@ -32,6 +33,7 @@ fun importMessage(result: ConfResult, add: (Profile) -> AddResult): Int = when (
         AddResult.ADDED -> R.string.profile_added
         AddResult.DUPLICATE -> R.string.profile_duplicate
         AddResult.FAILED -> R.string.import_failed
+        AddResult.UNREADABLE -> R.string.profiles_unreadable
     }
 }
 

@@ -45,7 +45,7 @@ data class Profile(
 
 enum class ConfProblem {
     TOO_LARGE, NOT_WIREGUARD, BAD_KEY, NO_ADDRESS, BAD_ADDRESS, BAD_DNS, BAD_MTU,
-    NO_PEER, BAD_PUBLIC_KEY, BAD_PRESHARED_KEY, BAD_ALLOWED_IPS, BAD_ENDPOINT, BAD_KEEPALIVE, BAD_NAME,
+    NO_PEER, MULTIPLE_PEERS, BAD_PUBLIC_KEY, BAD_PRESHARED_KEY, BAD_ALLOWED_IPS, BAD_ENDPOINT, BAD_KEEPALIVE, BAD_NAME,
 }
 
 sealed interface ConfResult {
@@ -54,16 +54,21 @@ sealed interface ConfResult {
 }
 
 /**
- * Reads one wg-quick profile with the desktop's line rules: CR stripped, lines trimmed of spaces
- * and tabs, "#" and ";" lines skipped, a line starting "[" names the section (lower-cased), names
- * before "=" are case-insensitive and the first non-empty value of each wins. Only the first
- * [Peer] counts. At most [MAX_BYTES] (UTF-8). Keys must be 32 bytes of canonical base64; Address
+ * Reads one wg-quick profile with the desktop's line rules: a leading UTF-8 BOM dropped, CR
+ * stripped, everything from a "#" on dropped (as wg-quick does), lines trimmed of spaces and
+ * tabs, ";" lines skipped, a line starting "[" names the section (lower-cased), names before "="
+ * are case-insensitive and the first non-empty value of each wins. Exactly one [Peer]: a
+ * profile is one server. At most [MAX_BYTES] (UTF-8). Keys must be 32 bytes of canonical base64; Address
  * and AllowedIPs entries IP networks, DNS entries IP addresses; Endpoint HOST:PORT (an IPv4, a
  * host name or an [IPv6], port 1-65535). The endpoint is not looked up here.
  */
 object WgConf {
     const val MAX_BYTES = 65536
     const val DEFAULT_NAME = "Home"
+    private const val BOM = '\uFEFF'
+
+    /** A file's bytes as text: UTF-8, a leading BOM dropped. */
+    fun decode(bytes: ByteArray): String = String(bytes, Charsets.UTF_8).removePrefix(BOM.toString())
 
     private val KEY = Regex("[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
     private val NAME = Regex("[A-Za-z0-9_.-]{1,48}")
@@ -83,7 +88,7 @@ object WgConf {
         fun no(p: ConfProblem) = ConfResult.Rejected(p)
         if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) return no(ConfProblem.TOO_LARGE)
         if (!validName(name)) return no(ConfProblem.BAD_NAME)
-        val entries = lines(text)
+        val entries = lines(text.removePrefix(BOM.toString()))
         fun iface(n: String) = entries.firstOrNull { it.section == "[interface]" && it.name == n }?.value
         val firstPeer = entries.firstOrNull { it.section == "[peer]" }?.sectionNo
         fun peer(n: String) = entries.firstOrNull { it.sectionNo == firstPeer && it.name == n }?.value
@@ -99,6 +104,7 @@ object WgConf {
         val mtu = iface("mtu")?.let { v -> number(v)?.takeIf { it in 576..65535 } ?: return no(ConfProblem.BAD_MTU) }
 
         if (firstPeer == null) return no(ConfProblem.NO_PEER)
+        if (entries.any { it.section == "[peer]" && it.sectionNo != firstPeer }) return no(ConfProblem.MULTIPLE_PEERS)
         val publicKey = peer("publickey")?.takeIf(KEY::matches) ?: return no(ConfProblem.BAD_PUBLIC_KEY)
         val psk = peer("presharedkey")?.let { it.takeIf(KEY::matches) ?: return no(ConfProblem.BAD_PRESHARED_KEY) }
         val allowed = list(peer("allowedips"))
@@ -131,10 +137,10 @@ object WgConf {
         var section = ""
         var no = 0
         for (raw in text.split('\n')) {
-            val line = raw.removeSuffix("\r").trim { it == ' ' || it == '\t' }
+            val line = raw.removeSuffix("\r").substringBefore('#').trim { it == ' ' || it == '\t' }
             when {
                 line.startsWith("[") -> { section = line.lowercase(); no++ }
-                line.isEmpty() || line.startsWith("#") || line.startsWith(";") || '=' !in line -> {}
+                line.isEmpty() || line.startsWith(";") || '=' !in line -> {}
                 else -> {
                     val value = line.substringAfter('=').trimStart { it == ' ' || it == '\t' }
                     if (value.isNotEmpty()) out.add(Entry(section, no, line.substringBefore('=').trimEnd { it == ' ' || it == '\t' }.lowercase(), value))

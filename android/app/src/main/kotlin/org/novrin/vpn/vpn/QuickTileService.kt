@@ -41,7 +41,7 @@ class QuickTileService : TileService() {
         // Quick Connect reads files and the Keystore: not on the main thread.
         Thread {
             val action = TileDecision.onTap(status, consent) {
-                LastProfile.quickConnect(Stores.lastProfile(this).load(), Stores.profiles(this).list())
+                LastProfile.quickConnect(Stores.lastProfile(this).load(), Stores.profiles(this).list().orEmpty())
             }
             Handler(Looper.getMainLooper()).post {
                 when (action) {

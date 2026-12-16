@@ -58,6 +58,7 @@
     <string name="conf_bad_key">The profile\'s PrivateKey is not a WireGuard key.</string>
     <string name="conf_bad_mtu">The profile\'s MTU is not a number from 576 to 65535.</string>
     <string name="conf_no_peer">The profile has no [Peer] section.</string>
+    <string name="conf_multiple_peers">The profile has more than one [Peer] section. Export one profile per server from your Novrin Server.</string>
     <string name="conf_bad_public_key">The profile\'s peer PublicKey is missing or not a WireGuard key.</string>
     <string name="conf_bad_preshared_key">The profile\'s PresharedKey is not a WireGuard key.</string>
     <string name="conf_bad_allowed_ips">The profile\'s AllowedIPs are missing or not IP networks.</string>
@@ -73,6 +74,7 @@
     <string name="profile_remove_text">If the VPN is using it, the VPN disconnects. The profile and its key are deleted from this phone; you can add it again from your Novrin Server.</string>
     <string name="profiles_heading">Profiles</string>
     <string name="profiles_empty">Add your home server: on your Novrin Server PC, open Novrin VPN → Add a device, then scan the QR code or import the .conf file.</string>
+    <string name="profiles_unreadable">Your saved profiles can\'t be opened right now. Try again, or restart your phone.</string>
     <string name="profiles_import_file">Import file</string>
     <string name="profiles_scan">Scan QR code</string>
     <string name="scan_prompt">Point the camera at the QR code from your Novrin Server</string>

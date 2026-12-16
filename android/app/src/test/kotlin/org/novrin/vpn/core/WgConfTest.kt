@@ -71,11 +71,38 @@ class WgConfTest {
     }
 
     @Test
-    fun `only the first peer counts`() {
+    fun `more than one peer is refused, not cut down to the first`() {
         val other = Fixtures.newKey()
         val text = Fixtures.conf(peer = peer()) + "\n[Peer]\nPublicKey = $other\nAllowedIPs = 10.0.0.0/8\nEndpoint = other.example:1\n"
-        assertEquals(pub, ok(text).publicKey)
-        assertEquals("home.example.net", ok(text).endpointHost)
+        assertEquals(ConfProblem.MULTIPLE_PEERS, problem(text))
+    }
+
+    @Test
+    fun `a leading UTF-8 BOM is dropped, from text and from a file's bytes`() {
+        val text = Fixtures.conf(peer = peer())
+        assertEquals(ok(text), ok("\uFEFF" + text))
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + text.toByteArray()
+        assertEquals(text, WgConf.decode(bytes))
+    }
+
+    @Test
+    fun `inline comments are dropped the way wg-quick drops them, section lines included`() {
+        val key = Fixtures.newKey()
+        val text = "[Interface] # phone\nPrivateKey = $key # mine\nAddress = 10.8.0.2/24#tunnel\n\n" +
+            "[Peer] # home\nPublicKey = $pub\t# server\nAllowedIPs = 0.0.0.0/0, ::/0 # all\nEndpoint = home.example.net:51820 # router\n"
+        val p = ok(text)
+        assertEquals(key, p.privateKey)
+        assertEquals(listOf("10.8.0.2/24"), p.addresses)
+        assertEquals(pub, p.publicKey)
+        assertEquals(listOf("0.0.0.0/0", "::/0"), p.allowedIps)
+        assertEquals("home.example.net" to 51820, p.endpointHost to p.endpointPort)
+    }
+
+    @Test
+    fun `CRLF line ends read the same as LF, comments included`() {
+        val text = Fixtures.conf(peer = peer(extra = "PersistentKeepalive = 25 # keep the NAT open"))
+        assertEquals(ok(text), ok(text.replace("\n", "\r\n")))
+        assertEquals(25, ok(text.replace("\n", "\r\n")).keepalive)
     }
 
     @Test

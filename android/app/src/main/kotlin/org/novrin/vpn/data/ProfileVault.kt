@@ -5,13 +5,19 @@ import org.novrin.vpn.core.ConfResult
 import org.novrin.vpn.core.Profile
 import org.novrin.vpn.core.WgConf
 
-enum class AddResult { ADDED, DUPLICATE, FAILED }
+enum class AddResult { ADDED, DUPLICATE, FAILED, UNREADABLE }
+
+/** REMOVED also when it was not there; UNREADABLE when the stored profiles cannot be opened now. */
+enum class RemoveResult { REMOVED, FAILED, UNREADABLE }
 
 /**
  * The imported server profiles, all of them in one [SealedFile] (version 2): each one a
  * "### profile NAME" line, then its wg-quick text ([Profile.encode]). The file holds the private
- * keys: nothing here logs or shows it. A file that cannot be opened reads as no profiles. Calls do
- * file I/O and Keystore work: keep them off the main thread.
+ * keys: nothing here logs or shows it. A file that is there but cannot be opened now (the
+ * Keystore failing) is never taken for no profiles: [list] answers null and [add] and [remove]
+ * refuse, so nothing seals over the profiles in it. Every read-modify-write in the process takes
+ * one lock, the service's included. Calls do file I/O and Keystore work: keep them off the main
+ * thread.
  */
 class ProfileVault(private val sealed: SealedFile) {
     constructor(file: File, keys: KeySource) : this(SealedFile(file, keys, VERSION))
@@ -21,6 +27,8 @@ class ProfileVault(private val sealed: SealedFile) {
         const val KEY_ALIAS = "profiles-key"
         const val VERSION: Byte = 2
         private const val MARK = "### profile "
+        /** One for the process: every vault is the same file. */
+        private val lock = Any()
 
         fun encode(profiles: List<Profile>): String = profiles.joinToString("") { "$MARK${it.name}\n${it.encode()}" }
 
@@ -35,25 +43,35 @@ class ProfileVault(private val sealed: SealedFile) {
         }
     }
 
-    fun list(): List<Profile> = sealed.open()?.let { decode(String(it, Charsets.UTF_8)) }.orEmpty()
+    /** The stored profiles, in import order; null when the file is there but cannot be opened now. */
+    fun list(): List<Profile>? = synchronized(lock) { read() }
 
     /** Adds [profile] after the others; a profile of the same name is refused, not replaced. */
-    fun add(profile: Profile): AddResult {
-        val profiles = list()
+    fun add(profile: Profile): AddResult = synchronized(lock) {
+        val profiles = read() ?: return AddResult.UNREADABLE
         if (profiles.any { it.name == profile.name }) return AddResult.DUPLICATE
-        return if (write(profiles + profile)) AddResult.ADDED else AddResult.FAILED
+        if (write(profiles + profile)) AddResult.ADDED else AddResult.FAILED
     }
 
     /**
-     * Removes the profile named [name]; true when it is no longer stored. The last one going
+     * Removes the profile named [name]; REMOVED when it is no longer stored. The last one going
      * removes the file and its Keystore key too.
      */
-    fun remove(name: String): Boolean {
-        val profiles = list()
+    fun remove(name: String): RemoveResult = synchronized(lock) {
+        val profiles = read() ?: return RemoveResult.UNREADABLE
         val left = profiles.filterNot { it.name == name }
-        if (left.size == profiles.size) return true
-        if (left.isEmpty()) { sealed.remove(); return true }
-        return write(left)
+        when {
+            left.size == profiles.size -> RemoveResult.REMOVED
+            left.isEmpty() -> { sealed.remove(); RemoveResult.REMOVED }
+            write(left) -> RemoveResult.REMOVED
+            else -> RemoveResult.FAILED
+        }
+    }
+
+    private fun read(): List<Profile>? = when (val opened = sealed.read()) {
+        SealedFile.Opened.Missing -> emptyList()
+        SealedFile.Opened.Unreadable -> null
+        is SealedFile.Opened.Bytes -> decode(String(opened.bytes, Charsets.UTF_8))
     }
 
     private fun write(profiles: List<Profile>) = sealed.seal(encode(profiles).toByteArray(Charsets.UTF_8))

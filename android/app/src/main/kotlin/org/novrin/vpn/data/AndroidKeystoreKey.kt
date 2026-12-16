@@ -12,7 +12,10 @@ class AndroidKeystoreKey(private val alias: String) : KeySource {
 
     override fun get(): SecretKey? = store.getKey(alias, null) as? SecretKey
 
-    override fun getOrCreate(): SecretKey = get() ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
+    /** Under one lock for the process, so two first seals cannot each make a key and lose the other's. */
+    override fun getOrCreate(): SecretKey = synchronized(CREATE) { get() ?: create() }
+
+    private fun create(): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).run {
         init(
             KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -29,5 +32,6 @@ class AndroidKeystoreKey(private val alias: String) : KeySource {
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
+        val CREATE = Any()
     }
 }

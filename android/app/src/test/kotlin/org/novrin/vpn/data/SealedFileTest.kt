@@ -137,6 +137,14 @@ class SealedFileTest {
     }
 
     @Test
+    fun `read tells no file from one that cannot be opened now`() {
+        val f = File(dir, "k.bin")
+        assertEquals(SealedFile.Opened.Missing, sealedFile(f, SoftKeys()).read())
+        sealed()
+        assertEquals(SealedFile.Opened.Unreadable, sealedFile(f, FailingKeys(KeyStoreException("x"))).read())
+    }
+
+    @Test
     fun `a file sealed under another version opens as nothing`() {
         val keys = SoftKeys()
         val f = File(dir, "k.bin")

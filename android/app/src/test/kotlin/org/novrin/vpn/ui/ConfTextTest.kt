@@ -23,6 +23,7 @@ class ConfTextTest {
         assertEquals(R.string.profile_added, importMessage(imported) { AddResult.ADDED })
         assertEquals(R.string.profile_duplicate, importMessage(imported) { AddResult.DUPLICATE })
         assertEquals(R.string.import_failed, importMessage(imported) { AddResult.FAILED })
+        assertEquals(R.string.profiles_unreadable, importMessage(imported) { AddResult.UNREADABLE })
     }
 
     @Test

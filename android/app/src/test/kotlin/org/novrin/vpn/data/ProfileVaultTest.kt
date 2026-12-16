@@ -3,6 +3,7 @@ package org.novrin.vpn.data
 import java.io.File
 import java.security.KeyStoreException
 import javax.crypto.SecretKey
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -62,9 +63,9 @@ class ProfileVaultTest {
         val vault = ProfileVault(file, keys)
         val a = profile("a"); val b = profile("b"); val c = profile("c")
         listOf(a, b, c).forEach { vault.add(it) }
-        assertTrue(vault.remove("b"))
+        assertEquals(RemoveResult.REMOVED, vault.remove("b"))
         assertEquals(listOf(a, c), vault.list())
-        assertTrue(vault.remove("nope"))
+        assertEquals(RemoveResult.REMOVED, vault.remove("nope"))
         assertEquals(listOf(a, c), vault.list())
     }
 
@@ -73,7 +74,7 @@ class ProfileVaultTest {
         val keys = SoftKeys()
         val vault = ProfileVault(file, keys)
         vault.add(profile("Home"))
-        assertTrue(vault.remove("Home"))
+        assertEquals(RemoveResult.REMOVED, vault.remove("Home"))
         assertFalse(file.exists())
         assertNull(keys.key)
         assertEquals(emptyList<Profile>(), vault.list())
@@ -91,12 +92,61 @@ class ProfileVaultTest {
     }
 
     @Test
-    fun `a file the key cannot open lists no profiles`() {
+    fun `a file whose Keystore key is gone can never open, so it counts as no profiles`() {
         val keys = SoftKeys()
         ProfileVault(file, keys).add(profile("Home"))
         keys.key = null
-        keys.getOrCreate()
         assertEquals(emptyList<Profile>(), ProfileVault(file, keys).list())
+        val office = profile("office")
+        assertEquals(AddResult.ADDED, ProfileVault(file, keys).add(office))
+        assertEquals(listOf(office), ProfileVault(file, keys).list())
+    }
+
+    /** A working software key that throws while [failing], as the Keystore can for a moment. */
+    private class FlakyKeys : KeySource {
+        val soft = SoftKeys()
+        var failing = false
+        override fun get(): SecretKey? = if (failing) throw KeyStoreException("busy") else soft.get()
+        override fun getOrCreate(): SecretKey = if (failing) throw KeyStoreException("busy") else soft.getOrCreate()
+        override fun delete() = if (failing) throw KeyStoreException("busy") else soft.delete()
+    }
+
+    @Test
+    fun `while the Keystore fails, the stored profiles are unreadable, not gone, and nothing seals over them`() {
+        val keys = FlakyKeys()
+        val a = profile("a")
+        ProfileVault(file, keys).add(a)
+        keys.failing = true
+        val vault = ProfileVault(file, keys)
+        assertNull(vault.list())
+        assertEquals(AddResult.UNREADABLE, vault.add(profile("b")))
+        assertEquals(RemoveResult.UNREADABLE, vault.remove("a"))
+        assertTrue(file.exists())
+        keys.failing = false
+        assertEquals(listOf(a), vault.list())
+    }
+
+    @Test
+    fun `a tampered file is unreadable and left as it is`() {
+        val keys = SoftKeys()
+        ProfileVault(file, keys).add(profile("a"))
+        val b = file.readBytes(); b[b.size - 1] = (b[b.size - 1].toInt() xor 1).toByte(); file.writeBytes(b)
+        val vault = ProfileVault(file, keys)
+        assertNull(vault.list())
+        assertEquals(AddResult.UNREADABLE, vault.add(profile("c")))
+        assertArrayEquals(b, file.readBytes())
+    }
+
+    @Test
+    fun `adds from many threads at once all land`() {
+        val keys = SoftKeys()
+        val names = (1..16).map { "p$it" }
+        val profiles = names.map { profile(it) }
+        val start = java.util.concurrent.CountDownLatch(1)
+        val threads = profiles.map { p -> Thread { start.await(); ProfileVault(file, keys).add(p) }.apply { start() } }
+        start.countDown()
+        threads.forEach { it.join() }
+        assertEquals(names.toSet(), ProfileVault(file, keys).list()!!.map { it.name }.toSet())
     }
 
     @Test
