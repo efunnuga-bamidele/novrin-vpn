@@ -22,7 +22,7 @@
 # changes. NetworkManager would look the name up itself, but with the kill switch on that lookup is
 # blocked, so "refresh" (run by "novrin-vpn connect" before the tunnel comes up) looks it up here:
 # one A query per name, to the system's upstream servers, from a socket carrying MARK, which only
-# root can set (SO_MARK needs CAP_NET_ADMIN), and the table lets exactly those packets out (UDP 53).
+# root can set (SO_MARK needs CAP_NET_ADMIN); only those packets may leave, to those servers, UDP 53.
 # So the server's name is the one lookup that leaves in the clear; every other lookup stays
 # blocked. The address replaces the endpoint in the keyfile (the name is kept in endpoint-hosts),
 # and the table allows only that address, on that port. Trade-off: the upstream resolver (often
@@ -104,7 +104,9 @@ for line in sys.stdin:
     print(out, flush=True)
 PY
 # NAME MARK in, its first IPv4 address out (exit 1 when none): one A query over UDP from a socket
-# marked MARK, to each upstream server in turn (systemd-resolved's list, else /etc/resolv.conf).
+# marked MARK, to each upstream server in turn. Those are the servers systemd-resolved itself asks
+# (/run/systemd/resolve/resolv.conf), else /etc/resolv.conf's, never loopback: the 127.0.0.53 stub
+# would ask them unmarked. "--servers ROOT" prints them ("A, B") under ROOT for the table's rule.
 # Functions plus a __main__ block, so the tests can load them and ask a stand-in server unmarked.
 read -r -d '' LOOKUP_PY <<'PY'
 import ipaddress, random, socket, struct, sys
@@ -189,6 +191,9 @@ def ask(name, server, mark=None, port=53, timeout=3):  # name's address from ser
             if peer[0] == server and r[:2] == struct.pack(">H", qid):
                 return answer(r, name, qid)
 if __name__ == "__main__":
+    if sys.argv[1] == "--servers":
+        print(", ".join(servers(sys.argv[2])))
+        sys.exit(0)
     name, mark = sys.argv[1], int(sys.argv[2], 16)
     for server in servers():
         try:
@@ -204,9 +209,17 @@ lookup() {  # NAME: its address. Tests stand in for the network (never honoured 
     if [[ -n "${ROOT}" && -n "${NOVRIN_VPN_TEST_LOOKUP:-}" ]]; then "${NOVRIN_VPN_TEST_LOOKUP}" "$1"; return; fi
     python3 -I -c "${LOOKUP_PY}" "$1" "${MARK}" 2>/dev/null
 }
+lookup_rule() {  # the table's rule for the lookup: marked, UDP 53, only to the servers it asks
+    local servers
+    servers="$(python3 -I -c "${LOOKUP_PY}" --servers "${ROOT}" 2>/dev/null)"
+    if [[ -z "${servers}" ]]; then echo "# no upstream DNS server: the helper's lookup stays blocked"; return; fi
+    echo "meta mark ${MARK} ip daddr { ${servers} } udp dport 53 accept comment \"the helper's lookup of the home server\""
+}
 refresh() {  # pin each profile's endpoint to its server name's current address
     local f uuid ep host port addr changed=0 tmp
     mkdir -p "${STATE_DIR}" || return 1
+    # The table lets the lookup reach only the servers it was rendered with; a new network brings others.
+    if [[ -e "${FLAG}" ]] && ! grep -qxF $'\t\t'"$(lookup_rule)" "${RULESET}" 2>/dev/null; then load; fi
     while IFS=$'\t' read -r f uuid; do
         ep="$(peer_endpoints "${f}" | head -n 1)"; host="${ep%:*}"; port="${ep##*:}"
         if [[ "${host}" =~ ${HOST_RE} && ! "${host}" =~ ^[0-9.]+$ ]]; then  # a name: kept for next time
@@ -263,7 +276,7 @@ table inet ${TABLE} {
 		ip6 daddr fd7a:115c:a1e0::/48 accept comment "Tailscale"
 		meta mark and 0x00ff0000 == 0x00080000 accept comment "Tailscale's own connections"
 		oifname "waydroid0" accept comment "Waydroid"
-		meta mark ${MARK} udp dport 53 accept comment "the helper's lookup of the home server"
+		$(lookup_rule)
 		ip daddr { ${LAN4} } meta l4proto { tcp, udp } th dport { 53, 853 } drop comment "DNS outside the VPN"
 		ip6 daddr { ${LAN6} } meta l4proto { tcp, udp } th dport { 53, 853 } drop comment "DNS outside the VPN"
 		ip daddr { ${LAN4} } accept comment "LAN"

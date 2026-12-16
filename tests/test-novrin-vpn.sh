@@ -106,6 +106,12 @@ LISTF="${WORK}/home/.local/share/novrin/vpn/profiles"
 KS_FLAG="${R}/etc/novrin/vpn/killswitch-on"; CHOICE="${R}/etc/novrin/vpn/autoconnect"; mkdir -p "${R}/etc/novrin/vpn"
 NMDIR="${R}/etc/NetworkManager/system-connections"; mkdir -p "${NMDIR}"
 HOSTS="${R}/etc/novrin/vpn/endpoint-hosts"
+RESOLVED="${R}/run/systemd/resolve/resolv.conf"; mkdir -p "${RESOLVED%/*}"
+resolvers() {  # the upstream servers systemd-resolved asks (no loopback, no IPv6), and the stub's file
+    printf 'nameserver 192.0.2.53\nnameserver 127.0.0.1\nnameserver 192.0.2.54\nnameserver 2001:db8::53\n' > "${RESOLVED}"
+    printf 'nameserver 127.0.0.53\nnameserver 192.0.2.99\n' > "${R}/etc/resolv.conf"
+}
+resolvers
 EDITION="${R}/usr/share/novrin/edition"
 fresh() {  # fresh [NAME...]: exactly these Novrin profiles, none up, vpn.conf at config_version 2, an empty log
     local p
@@ -389,6 +395,14 @@ OUT="$(sed 's/^[[:space:]]*//' "${STATE}/nft-table")"
     && grep -qx 'ip daddr 203.0.113.7 udp dport 51821 accept comment "Novrin endpoint"' <<< "${OUT}" \
     && [[ "$(grep -c 'Novrin endpoint' <<< "${OUT}")" -eq 2 ]] && ! grep -qE '198\.51\.100\.20|duckdns|example\.com' <<< "${OUT}"
 result "refresh with the kill switch on re-renders the table: only the new address, on the profile's own port" $?
+printf 'nameserver 192.0.2.60\n' > "${RESOLVED}"; : > "${LOG}"; helper refresh; rc=$?
+[[ ${rc} -eq 0 ]] && before "nft -f ${R}/run/novrin-vpn/killswitch.nft" 'lookup myhome.duckdns.org' \
+    && grep -qF 'ip daddr { 192.0.2.60 } udp dport 53' "${STATE}/nft-table"
+result "refresh with the kill switch on first lets the lookup reach the DNS servers of a new network" $?
+: > "${LOG}"; helper refresh; rc=$?
+[[ ${rc} -eq 0 && "$(grep -c '^nft -f' "${LOG}")" -eq 1 ]] && before 'lookup myhome.duckdns.org' "nft -f ${R}/run/novrin-vpn/killswitch.nft"
+result "refresh with the same DNS servers loads the table once, after the lookup" $?
+resolvers
 ks_off
 mkdir -p "${WORK}/py"; cat > "${WORK}/py/python3" <<'BODY'; chmod +x "${WORK}/py/python3"  # logs, finds nothing
 #!/usr/bin/bash
@@ -514,10 +528,17 @@ lan="$(grep -n 'accept comment "LAN"' <<< "${OUT}" | head -n 1 | cut -d: -f1)"
     && [[ "$(grep -n 'oifname "wg\*" accept' <<< "${OUT}" | cut -d: -f1)" -lt "${dns}" ]] \
     && grep -qxF 'ip daddr 127.0.0.53 udp dport 53 accept comment "local DNS resolver"' <<< "${OUT}"
 result "DNS to the LAN is dropped before the LAN is allowed, after the tunnels; 127.0.0.53 still works" $?
-mark="$(grep -nxF "meta mark 0x004e5600 udp dport 53 accept comment \"the helper's lookup of the home server\"" <<< "${OUT}" | cut -d: -f1)"
+mark="$(grep -nxF "meta mark 0x004e5600 ip daddr { 192.0.2.53, 192.0.2.54 } udp dport 53 accept comment \"the helper's lookup of the home server\"" <<< "${OUT}" | cut -d: -f1)"
 [[ -n "${mark}" && "${mark}" -lt "${dns}" ]] && grep -qx 'MARK=0x004e5600 .*' "${HELPER}" \
     && [[ "$(grep -c 'dport 53 accept' <<< "${OUT}")" -eq 3 && "$(grep -c 'meta mark' <<< "${OUT}")" -eq 2 ]]
-result "only the helper's marked lookup (mark 0x004e5600, UDP 53) may leave for DNS, besides 127.0.0.53" $?
+result "only the helper's marked lookup (mark 0x004e5600, UDP 53, to the servers systemd-resolved asks) may leave for DNS, besides 127.0.0.53" $?
+rm -f "${RESOLVED}"; helper on >/dev/null 2>&1
+grep -qxF "meta mark 0x004e5600 ip daddr { 192.0.2.99 } udp dport 53 accept comment \"the helper's lookup of the home server\"" <<< "$(chain output)"; rc=$?
+printf 'nameserver 127.0.0.53\n' > "${R}/etc/resolv.conf"; helper on >/dev/null 2>&1
+[[ ${rc} -eq 0 ]] && ! grep -q 'meta mark 0x004e5600' "${RULESET}" \
+    && grep -qxF "# no upstream DNS server: the helper's lookup stays blocked" <<< "$(chain output)"
+result "without systemd-resolved's list the lookup's rule names /etc/resolv.conf's servers; with only the stub there is none" $?
+resolvers
 FWD="$(chain forward)"; ok=0
 [[ "$(sed -n 1p <<< "${FWD}")" == 'type filter hook forward priority filter; policy drop;' ]] || { echo "    forward chain does not drop by default"; ok=1; }
 [[ "$(sed -n 2p <<< "${FWD}")" == 'ct state established,related accept comment "replies"' ]] || { echo "    forward chain does not let replies back first"; ok=1; }
