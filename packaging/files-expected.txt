@@ -1,8 +1,8 @@
 0755 /usr/bin/novrin-vpn
-0755 /usr/libexec/novrin-vpn-killswitch
 0755 /usr/lib/NetworkManager/dispatcher.d/61-novrin-vpn-untrusted
-0644 /usr/lib/systemd/system/novrin-vpn-killswitch.service
 0644 /usr/lib/systemd/system-preset/80-novrin-vpn.preset
+0644 /usr/lib/systemd/system/novrin-vpn-killswitch.service
+0755 /usr/libexec/novrin-vpn-killswitch
 0644 /usr/share/applications/org.novrin.vpn.desktop
 0644 /usr/share/doc/novrin-vpn/CHANGELOG.md
 0644 /usr/share/doc/novrin-vpn/README.md
