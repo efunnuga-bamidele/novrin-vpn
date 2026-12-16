@@ -1,23 +1,19 @@
 # Novrin VPN
 
-One app for NordVPN and Surfshark on Novrin. It lives in the system tray as a Plasma widget and
-opens as a window from the Start menu.
+Connect to your own Novrin VPN server: your home PC running Novrin Server (WireGuard, reachable
+through a DuckDNS name and a router port forward). It lives in the system tray as a Plasma widget
+and opens as a window from the Start menu.
 
-- **NordVPN**: connect to the fastest server or a chosen country, through NordVPN's own app
-  (installed by Novrin; not a dependency of this package).
-- **Surfshark**: Surfshark has no command line on Linux, so import one WireGuard `.conf` file from
-  your Surfshark account (Manual setup, WireGuard). Its key reaches every Surfshark location, which
-  come from Surfshark's public server list. The private key is never printed.
-- **One VPN at a time**: connecting one disconnects the other first.
-- **Kill switch**: blocks the internet if the VPN drops. For NordVPN it uses NordVPN's own; for
-  Surfshark an nftables table loaded by a small root helper behind polkit, put back at boot before
-  the network starts.
-- **Open Wi-Fi**: optionally connects the last VPN you used when an open Wi-Fi network comes up,
-  waiting until a hotel or café sign-in page is done (when the kill switch is off).
-- **Reconnect to my last country** (Settings, on by default): Connect goes back to the country or
-  location you used last ("Connect to United Kingdom"); with the setting off, nothing recorded, or
-  a place picked in Locations, it connects as before. When NordVPN's own auto-connect is already
-  on, it follows the last NordVPN country; Novrin never turns it on.
+- **Import your server's profile**: `novrin-vpn import FILE` takes the `.conf` the server made. The
+  private key is never printed.
+- **On the server PC**: the app shows "This PC is your VPN server" and an "Add a device" button
+  that shows a QR code (`novrin-vpn server add-device NAME`; needs `qrencode`).
+- **Kill switch**: blocks the internet if the VPN drops. An nftables table loaded by a small root
+  helper behind polkit, put back at boot before the network starts.
+- **Open Wi-Fi**: optionally connects your profile when an open Wi-Fi network comes up, waiting
+  until a hotel or café sign-in page is done (when the kill switch is off).
+- **Reconnect to my last profile** (Settings, on by default): Connect goes back to the profile you
+  used last.
 
 ## Installing
 
@@ -30,18 +26,15 @@ Install it from the Novrin Store, or download `novrin-vpn-X.Y.Z.apk` from the
 [latest release](https://github.com/efunnuga-bamidele/novrin-vpn/releases/latest) and open it on
 the phone (Android asks you to allow installs from the app you opened it with).
 
-- **Surfshark** is a real VPN on the phone. Import one WireGuard `.conf` file from your Surfshark
-  account (Manual setup, WireGuard). The private key is encrypted on the phone and left out of
-  backups. Every location from Surfshark's public server list can be picked, with search;
-  Connect and Disconnect; "Reconnect to my last country"; a Quick Settings tile. It also connects
-  when Android starts it as the always-on VPN. IPv6 is routed into the tunnel, so it cannot
-  bypass it.
+- **Your own server**: scan the QR code your server shows (or import its `.conf` file). The
+  private key is encrypted on the phone and left out of backups. Connect and Disconnect;
+  "Reconnect to my last profile"; a Quick Settings tile. It also connects when Android starts it
+  as the always-on VPN. IPv6 is routed into the tunnel, so it cannot bypass it.
 - **Kill switch**: Android's own Always-on VPN with "Block connections without VPN". The app opens
   that settings page; it cannot switch it on itself.
-- **NordVPN** has no public interface for other apps, so the app only has an "Open NordVPN" button.
 
-Limits: one VPN at a time (Android allows one), Surfshark only through an imported `.conf`, and
-Android 10 or later.
+Limits: one VPN at a time (Android allows one), only your own server's profiles, and Android 10 or
+later.
 
 The Gradle project is in `android/` (JDK 17, Android SDK with platform 35):
 
@@ -79,11 +72,12 @@ unsigned `app-release-unsigned.apk`.
 
 Run `novrin-vpn` with no arguments for its commands. Among them:
 
-- `novrin-vpn connect last`: the last provider and place (Quick Connect); NordVPN's fastest server
-  when nothing is recorded or the setting is off.
-- `novrin-vpn reconnect-last on|off`: the "Reconnect to my last country" setting
+- `novrin-vpn import FILE`: add the profile your server made.
+- `novrin-vpn server add-device NAME`: on the server PC, make a profile for a new device and show
+  its QR code.
+- `novrin-vpn reconnect-last on|off`: the "Reconnect to my last profile" setting
   (`reconnect_last` in `~/.config/novrin/vpn.conf`); `status` prints it as `reconnect_last=` with
-  the last place as `last_label=`.
+  the last profile as `last_label=`.
 
 ## Tests
 
@@ -93,7 +87,7 @@ bash tests/test-vpn-plasmoid.sh
 shellcheck linux/bin/* linux/libexec/* linux/networkmanager/* tests/*.sh scripts/*.sh
 ```
 
-The tests use stand-ins for `nordvpn`, `nmcli`, `pkexec`, `nft` and the rest in a temporary
+The tests use stand-ins for `nmcli`, `pkexec`, `nft` and the rest in a temporary
 folder, so they change nothing on the machine. Each prints `ok` or `FAIL` per case and ends with
 `N passed, M failed`. They need `bash`, `python3` and `node`; `qmllint` is used when present.
 

@@ -2,9 +2,9 @@
 Type=Application
 Name=Novrin VPN
 GenericName=VPN
-Comment=Connect NordVPN or Surfshark, pick a location, and turn on the kill switch
+Comment=Connect to your own Novrin VPN server and turn on the kill switch
 Icon=org.novrin.vpn
 Exec=plasmawindowed org.novrin.vpn
 Categories=System;
-Keywords=vpn;nordvpn;surfshark;wireguard;kill switch;privacy;
+Keywords=vpn;novrin;wireguard;server;qr code;kill switch;privacy;
 StartupNotify=true
