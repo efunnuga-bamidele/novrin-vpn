@@ -1,5 +1,6 @@
 package org.novrin.vpn.ui
 
+import android.provider.Settings
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +17,7 @@ import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.ui.look.Looping
 import org.novrin.vpn.ui.look.NovrinTheme
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -42,9 +44,9 @@ class MotionRulesTest {
     }
 
     @Test
-    fun `connecting with motion on, the emblem and the button glow loop`() {
+    fun `connecting with motion on, the emblem, its ripples and the button glow loop`() {
         show(motion = true)
-        rule.onAllNodes(looping).assertCountEquals(2)
+        rule.onAllNodes(looping).assertCountEquals(3)
     }
 
     @Test
@@ -65,6 +67,24 @@ class MotionRulesTest {
         rule.runOnIdle { owner.registry.currentState = Lifecycle.State.CREATED }
         rule.onAllNodes(looping).assertCountEquals(0)
         rule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
-        rule.onAllNodes(looping).assertCountEquals(2)
+        rule.onAllNodes(looping).assertCountEquals(3)
+    }
+
+    @Test
+    fun `animations turned off in Settings are seen on the next resume`() {
+        val resolver = RuntimeEnvironment.getApplication().contentResolver
+        Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                NovrinTheme { VpnScreen(state, VpnActions({}, {}, {}, {}, {}, {}, {}, {}), SnackbarHostState()) }
+            }
+        }
+        rule.onAllNodes(looping).assertCountEquals(3)
+        rule.runOnIdle {
+            owner.registry.currentState = Lifecycle.State.STARTED
+            Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+            owner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        rule.onAllNodes(looping).assertCountEquals(0)
     }
 }

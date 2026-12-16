@@ -5,6 +5,7 @@ import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -21,12 +22,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,13 +42,20 @@ import androidx.compose.ui.unit.dp
 fun motionEnabled(animatorDurationScale: Float, animatorsEnabled: Boolean = true): Boolean =
     animatorsEnabled && animatorDurationScale != 0f
 
-/** Reads Settings.Global.ANIMATOR_DURATION_SCALE and ValueAnimator.areAnimatorsEnabled once per composition entry. */
+/**
+ * Reads Settings.Global.ANIMATOR_DURATION_SCALE and ValueAnimator.areAnimatorsEnabled, again on
+ * every resume, so a change made in Settings (or by battery saver) is seen on return.
+ */
 @Composable
 fun rememberMotionEnabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
-    return remember(resolver) {
-        motionEnabled(Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f), ValueAnimator.areAnimatorsEnabled())
+    val read = { motionEnabled(Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f), ValueAnimator.areAnimatorsEnabled()) }
+    var enabled by remember(resolver) { mutableStateOf(read()) }
+    LifecycleResumeEffect(resolver) {
+        enabled = read()
+        onPauseOrDispose { }
     }
+    return enabled
 }
 
 /** Marks a node whose looping animation is running (for tests and the reduced-motion rule). */
@@ -114,13 +125,13 @@ fun Modifier.breathing(periodMs: Int = 3600, enabled: Boolean = true): Modifier 
 @Composable
 fun Ripples(active: Boolean, diameter: Dp, modifier: Modifier = Modifier, color: Color = Color(0xBFA5D6FF)) {
     if (!active || !rememberLoopsAllowed()) {
-        Box(modifier)
+        Box(modifier.semantics { this[Looping] = false })
         return
     }
     val phases = (0 until 3).map { i ->
         loopingFloat(0f, 1f, 2100, reverse = false, delayMs = i * 700, easing = LinearEasing)
     }
-    Canvas(modifier) {
+    Canvas(modifier.semantics { this[Looping] = true }) {
         val r = diameter.toPx() / 2f
         for (p in phases) {
             val k = NovrinEasing.Ease.transform(p.value)
