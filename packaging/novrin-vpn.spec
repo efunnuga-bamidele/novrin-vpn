@@ -35,7 +35,7 @@ Requires:       util-linux-core
 %description
 One app for your own Novrin VPN server: a Plasma system tray widget that
 also opens as a window from the Start menu, and the novrin-vpn command it
-runs. Import the .conf file your server made (WireGuard, reachable through
+runs. Import the setup file your server made (WireGuard, reachable through
 a DuckDNS name and a router port forward) and connect. On the server PC
 itself the app shows "This PC is your VPN server" and can add a device with
 a QR code. A kill switch (firewall rules loaded by a root helper behind

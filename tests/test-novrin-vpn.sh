@@ -148,7 +148,7 @@ old_1x $'provider=surfshark\ntarget=uk-lon'; out="$(run status 2>&1)"; rc=$?
     && ! grep -qF "${KEY}" <<< "${out}"
 result "migration shreds 1.x's Surfshark key and deletes its server list and timer" $?
 [[ "$(sort "${CONFF}")" == $'autoconnect_untrusted=on\nconfig_version=2\nreconnect_last=off' ]]
-result "migration drops 1.x's provider choices, keeps reconnect_last and autoconnect_untrusted, sets config_version=2" $?
+rc=$?; result "migration drops 1.x's provider choices, keeps reconnect_last and autoconnect_untrusted, sets config_version=2" "${rc}"
 [[ "$(cat "${STATE}/nm-profiles")" == $'Novrin home:wireguard\nOffice:wireguard' ]] \
     && grep -qx 'nmcli connection delete id Surfshark uk-lon' "${LOG}" && grep -qx 'nmcli connection delete id Surfshark Auto' "${LOG}" \
     && [[ "$(grep -c '^nmcli connection delete' "${LOG}")" -eq 2 ]] && grep -qx 'profiles=1' <<< "${out}"
@@ -191,13 +191,13 @@ result "import makes \"Novrin NAME\" (NAME from the file) on wgnv0, not started 
 grep -qx 'AllowedIPs = 0.0.0.0/0, ::/0' "${STATE}/imported.conf" && grep -qxF "PrivateKey = ${KEY}" "${STATE}/imported.conf"
 result "import adds ::/0 to AllowedIPs 0.0.0.0/0, so IPv6 goes into the tunnel too" $?
 [[ "$(cat "${LISTF}")" == "$(printf 'home\tmyhome.duckdns.org:51820')" ]]
-result "import records the profile's endpoint (no key) in the profile list" $?
+rc=$?; result "import records the profile's endpoint (no key) in the profile list" "${rc}"
 wgfile "${WORK}/files/both.conf" 203.0.113.7:51821 '0.0.0.0/0, ::/0'; run import "${WORK}/files/both.conf" >/dev/null 2>&1
 a1="$(grep '^AllowedIPs' "${STATE}/imported.conf")"
 wgfile "${WORK}/files/split.conf" 203.0.113.7:51821 '10.8.0.0/24'; run import "${WORK}/files/split.conf" >/dev/null 2>&1
 a2="$(grep '^AllowedIPs' "${STATE}/imported.conf")"
 [[ "${a1}" == 'AllowedIPs = 0.0.0.0/0, ::/0' && "${a2}" == 'AllowedIPs = 10.8.0.0/24' ]]
-result "import leaves AllowedIPs alone when ::/0 is there already, or for a split tunnel" $?
+rc=$?; result "import leaves AllowedIPs alone when ::/0 is there already, or for a split tunnel" "${rc}"
 : > "${LOG}"; out="$(run import "${WORK}/files/home.conf" 2>&1)"; rc=$?
 [[ ${rc} -eq 1 ]] && grep -q 'A profile named home already exists' <<< "${out}" && ! grep -q 'connection import' "${LOG}"
 result "import refuses a name that is already a profile, before NetworkManager sees the file" $?
@@ -243,7 +243,7 @@ fresh home cabin.v2; printf 'Office:wireguard\nWired:802-3-ethernet\n' >> "${STA
 printf 'home\tmyhome.duckdns.org:51820\ncabin.v2\t203.0.113.7:51821\n' > "${LISTF}"
 echo 'Novrin cabin.v2:wireguard:activated' > "${STATE}/nm-active"
 [[ "$(run profiles)" == "$(printf 'home\tmyhome.duckdns.org:51820\tinactive\ncabin.v2\t203.0.113.7:51821\tactive')" ]]
-result "profiles: NAME, endpoint and active|inactive, tab-separated, for Novrin profiles only" $?
+rc=$?; result "profiles: NAME, endpoint and active|inactive, tab-separated, for Novrin profiles only" "${rc}"
 : > "${STATE}/nm-active"; out="$(run status)"
 [[ "$(cut -d= -f1 <<< "${out}" | paste -sd' ')" == 'state profile endpoint since killswitch autoconnect_untrusted reconnect_last profiles last_profile server_mode' ]] \
     && grep -qx 'state=disconnected' <<< "${out}" && grep -qx 'profile=' <<< "${out}" && grep -qx 'endpoint=' <<< "${out}" \
@@ -259,7 +259,7 @@ result "status: a stored last profile that is not a profile name is shown empty"
 server_here; grep -qx 'server_mode=yes' <<< "$(run status)"; rc1=$?
 rm -f "${WORK}/bin/novrin-server"; grep -qx 'server_mode=no' <<< "$(run status)"; rc2=$?
 no_server; [[ ${rc1} -eq 0 && ${rc2} -eq 0 ]]
-result "status: server_mode=yes on the server edition with Novrin Server installed, else no" $?
+rc=$?; result "status: server_mode=yes on the server edition with Novrin Server installed, else no" "${rc}"
 
 # --- connect -----------------------------------------------------------------------------------
 UUID_HOME=11111111-2222-3333-4444-555555555555
@@ -274,15 +274,15 @@ ep_home() { sed -n 's/^endpoint=//p' "${NMDIR}/home.nmconnection"; }
 up() { sed -n 's/^nmcli connection up id Novrin //p' "${LOG}"; }  # the profiles brought up
 setup_connect 198.51.100.20; printf 'config_version=2\nlast_profile=cabin.v2\n' > "${CONFF}"
 run connect >/dev/null; [[ $? -eq 0 && "$(up)" == cabin.v2 ]]
-result "connect with no name brings up the last profile when reconnect_last is on (the default)" $?
+rc=$?; result "connect with no name brings up the last profile when reconnect_last is on (the default)" "${rc}"
 setup_connect; printf 'config_version=2\nlast_profile=cabin.v2\nreconnect_last=off\n' > "${CONFF}"
 run connect >/dev/null 2>&1; [[ $? -eq 0 && "$(up)" == home ]]
-result "connect with no name and reconnect_last off brings up the first profile" $?
+rc=$?; result "connect with no name and reconnect_last off brings up the first profile" "${rc}"
 setup_connect; printf 'config_version=2\nlast_profile=gone\n' > "${CONFF}"
 run connect >/dev/null 2>&1; [[ $? -eq 0 && "$(up)" == home ]]
-result "connect with no name brings up the first profile when the last one is gone" $?
+rc=$?; result "connect with no name brings up the first profile when the last one is gone" "${rc}"
 setup_connect; fresh cabin.v2; run connect >/dev/null; [[ $? -eq 0 && "$(up)" == cabin.v2 ]]
-result "connect with no name brings up the only profile" $?
+rc=$?; result "connect with no name brings up the only profile" "${rc}"
 fresh; out="$(run connect 2>&1 >/dev/null)"; rc=$?
 [[ ${rc} -eq 1 ]] && grep -q 'There is no profile yet' <<< "${out}" && ! grep -q 'connection up' "${LOG}"
 result "connect with no profile at all exits 1 and says to import one (on stderr)" $?
@@ -365,7 +365,7 @@ mkdir -p "${WORK}/run/novrin-vpn"; echo 'home 1' > "${WORK}/run/novrin-vpn/since
 [[ ${rc} -eq 0 && "${out}" == Disconnected. && ! -s "${STATE}/nm-active" && ! -e "${WORK}/run/novrin-vpn/since" ]] \
     && grep -qx 'nmcli connection down id Novrin home' "${LOG}" && grep -qx 'nmcli connection down id Novrin cabin.v2' "${LOG}"
 result "disconnect brings down every Novrin profile that is up" $?
-[[ "$(run disconnect)" == 'No VPN is connected.' ]]; result "disconnect with nothing up says so" $?
+[[ "$(run disconnect)" == 'No VPN is connected.' ]]; rc=$?; result "disconnect with nothing up says so" "${rc}"
 
 # --- refresh (the helper) ----------------------------------------------------------------------
 setup_connect 198.51.100.20; keyfile office.nmconnection Office 12121212-3434-5656-7878-909090909090 wg7 office.example.com:51820
@@ -410,7 +410,7 @@ setup_connect 198.51.100.20; helper refresh; sed -i 's/^endpoint=.*/endpoint=203
 result "refresh keeps an address the user wrote over the pinned one, and forgets the server's name" $?
 setup_connect 198.51.100.20; helper refresh; printf '9999\tgone.duckdns.org:51820\t192.0.2.5:51820\n' >> "${HOSTS}"; helper refresh; rc=$?
 [[ ${rc} -eq 0 && "$(cat "${HOSTS}")" == "$(printf '%s\tmyhome.duckdns.org:51820\t198.51.100.20:51820' "${UUID_HOME}")" ]]
-result "refresh forgets the names of profiles that are gone" $?
+rc=$?; result "refresh forgets the names of profiles that are gone" "${rc}"
 mkdir -p "${WORK}/py"; cat > "${WORK}/py/python3" <<'BODY'; chmod +x "${WORK}/py/python3"  # logs, finds nothing
 #!/usr/bin/bash
 echo "python3 $*" >> "${CALLS}"; exit 1
@@ -676,7 +676,7 @@ helper autoconnect set cabin.v2; dreset; dispatch u-open up
 [[ "$(up)" == cabin.v2 ]] && before 'novrin-vpn-killswitch refresh' 'nmcli connection up id Novrin cabin.v2' && as_root
 result "dispatcher connects the chosen profile (profile=NAME) on open Wi-Fi as root: the helper's refresh, then nmcli up; no runuser, no pkexec" $?
 dreset; dispatch u-owe up; [[ "$(up)" == cabin.v2 ]]
-result "dispatcher connects on Enhanced Open (OWE) Wi-Fi" $?
+rc=$?; result "dispatcher connects on Enhanced Open (OWE) Wi-Fi" "${rc}"
 dreset; dispatch u-wpa up; ! connects; result "dispatcher does nothing on WPA Wi-Fi" $?
 dreset; dispatch u-eth up; ! connects; result "dispatcher does nothing on a wired network" $?
 dreset; dispatch u-open down; ! connects; result "dispatcher ignores events other than up" $?
@@ -727,11 +727,11 @@ result "captive portal: no VPN connect while NetworkManager reports portal" $?
 dreset; echo limited > "${STATE}/nm-connectivity"; dispatch u-open up; ! connects
 result "limited connectivity: no VPN connect" $?
 dreset; dispatch u-open up; [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]]
-result "full connectivity: the VPN connects on up" $?
+rc=$?; result "full connectivity: the VPN connects on up" "${rc}"
 dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-open up; change PORTAL; change LIMITED; n0="$(ups)"
 change FULL; n1="$(ups)"; : > "${STATE}/nm-active"; change FULL; change FULL; n2="$(ups)"
 [[ "${n0}" -eq 0 && "${n1}" -eq 1 && "${n2}" -eq 1 && ! -e "${PENDING}" ]]
-result "portal, then a change to FULL: the VPN connects once (later FULL changes connect nothing)" $?
+rc=$?; result "portal, then a change to FULL: the VPN connects once (later FULL changes connect nothing)" "${rc}"
 dreset; change FULL; ! connects; result "a change to FULL without a waiting network connects nothing" $?
 dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-open up; CONNECTION_UUID=u-open bash "${DISPATCHER}" wlp2s0 down
 change FULL; ! connects && [[ ! -e "${PENDING}" ]]
@@ -739,7 +739,7 @@ result "the waiting network went down before FULL: nothing connects" $?
 dreset; echo portal > "${STATE}/nm-connectivity"; dispatch u-wpa up; change FULL; ! connects && [[ ! -e "${PENDING}" ]]
 result "WPA Wi-Fi behind a portal: nothing waits, nothing connects" $?
 dreset; echo unknown > "${STATE}/nm-connectivity"; dispatch u-open up; [[ "$(ups)" -eq 1 ]]
-result "connectivity checking off (unknown): the VPN connects on up" $?
+rc=$?; result "connectivity checking off (unknown): the VPN connects on up" "${rc}"
 # Kill switch on: the VPN connects on up whatever the connectivity; the check is not even asked.
 dreset; echo portal > "${STATE}/nm-connectivity"; : > "${KS_FLAG}"; dispatch u-open up
 [[ "$(ups)" -eq 1 && ! -e "${PENDING}" ]] && ! grep -q '^nmcli networking' "${LOG}"
@@ -770,7 +770,7 @@ BODY
 export KEY
 srv; out="$(run server status)"; rc=$?
 [[ ${rc} -eq 0 && "${out}" == "$(printf 'enabled=yes\nport=51820\nendpoint=myhome.duckdns.org:51820\ndevices=2')" ]]
-result "server status passes through enabled, port, endpoint and devices only" $?
+rc=$?; result "server status passes through enabled, port, endpoint and devices only" "${rc}"
 srv; out="$(run server add-device phone_1.a 2>"${WORK}/err")"; rc=$?
 conf="${WORK}/home/.local/share/novrin-server/wireguard/phone_1.a.conf"; png="${WORK}/run/novrin-vpn/qr-phone_1.a.png"
 [[ ${rc} -eq 0 && "${out}" == "$(printf 'conf=%s\nqr=%s' "${conf}" "${png}")" && ! -s "${WORK}/err" ]] \
@@ -778,7 +778,7 @@ conf="${WORK}/home/.local/share/novrin-server/wireguard/phone_1.a.conf"; png="${
     && ! grep -qF "${KEY}" <<< "${out}"
 result "server add-device runs Novrin Server, renders the QR code and prints conf= and qr= (no key)" $?
 [[ "$(stat -c %a "${png}")" == 600 && "$(stat -c %a "${WORK}/run/novrin-vpn")" == 700 ]]
-result "server add-device: the QR code is 0600 in a 0700 folder (it holds the private key)" $?
+rc=$?; result "server add-device: the QR code is 0600 in a 0700 folder (it holds the private key)" "${rc}"
 srv; echo 'device phone exists' > "${STATE}/srv-fail"; out="$(run server add-device phone 2>&1)"; rc=$?; rm -f "${STATE}/srv-fail"
 [[ ${rc} -eq 1 && "${out}" == 'device phone exists' ]] && ! grep -q '^qrencode' "${LOG}"
 result "server add-device passes Novrin Server's error line through and makes no QR code" $?
