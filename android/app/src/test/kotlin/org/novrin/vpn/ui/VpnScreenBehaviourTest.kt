@@ -64,7 +64,7 @@ class VpnScreenBehaviourTest {
         status = VpnStatus.Down, connectedAt = null, profiles = emptyList(), chosen = null, lastProfile = null,
         reconnectLast = true, version = "2.0.0",
     )
-    private val base = empty.copy(profiles = listOf(home, cabin), lastProfile = "home")
+    private val base = empty.copy(profiles = listOf(home, cabin).map { it.summary() }, lastProfile = "home")
 
     private val calls = mutableListOf<String>()
     private val toggled = mutableListOf<Boolean>()

@@ -1,5 +1,6 @@
 package org.novrin.vpn.ui
 
+import androidx.annotation.StringRes
 import org.novrin.vpn.R
 import org.novrin.vpn.core.ConfProblem
 import org.novrin.vpn.core.ConfResult
@@ -26,14 +27,18 @@ fun confProblemText(p: ConfProblem): Int = when (p) {
     ConfProblem.BAD_NAME -> R.string.conf_bad_name
 }
 
+/** A one-off snackbar message: a string resource, with the one name it may carry. */
+data class UiMessage(@StringRes val id: Int, val arg: String? = null)
+
 /** The message after an import: the parse's problem, else what [add] (storing the profile) answered. */
-fun importMessage(result: ConfResult, add: (Profile) -> AddResult): Int = when (result) {
-    is ConfResult.Rejected -> confProblemText(result.problem)
-    is ConfResult.Imported -> when (add(result.profile)) {
-        AddResult.ADDED -> R.string.profile_added
-        AddResult.DUPLICATE -> R.string.profile_duplicate
-        AddResult.FAILED -> R.string.import_failed
-        AddResult.UNREADABLE -> R.string.profiles_unreadable
+fun importMessage(result: ConfResult, add: (Profile) -> AddResult): UiMessage = when (result) {
+    is ConfResult.Rejected -> UiMessage(confProblemText(result.problem))
+    is ConfResult.Imported -> when (val added = add(result.profile)) {
+        AddResult.ADDED -> UiMessage(R.string.profile_added)
+        is AddResult.AddedAs -> UiMessage(R.string.profile_added_as, added.name)
+        AddResult.DUPLICATE -> UiMessage(R.string.profile_duplicate)
+        AddResult.FAILED -> UiMessage(R.string.import_failed)
+        AddResult.UNREADABLE -> UiMessage(R.string.profiles_unreadable)
     }
 }
 

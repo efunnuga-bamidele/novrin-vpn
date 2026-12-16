@@ -36,9 +36,9 @@ fun VpnApp(vm: VpnViewModel) {
     val status by VpnState.status.collectAsState()
     val connectedAt by VpnState.connectedAt.collectAsState()
     val snackbar = remember { SnackbarHostState() }
-    vm.message?.let { id ->
-        val text = stringResource(id)
-        LaunchedEffect(id, text) { snackbar.showSnackbar(text); vm.message = null }
+    vm.message?.let { m ->
+        val text = m.arg?.let { stringResource(m.id, it) } ?: stringResource(m.id)
+        LaunchedEffect(m, text) { snackbar.showSnackbar(text); vm.message = null }
     }
     // Android's VPN consent first; then the action that asked for it.
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -62,7 +62,7 @@ fun VpnApp(vm: VpnViewModel) {
     }
     // The camera is asked for only here, when the user taps Scan QR code.
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) scan() else vm.message = R.string.camera_refused
+        if (granted) scan() else vm.message = UiMessage(R.string.camera_refused)
     }
 
     // The profile picked in the list this session; until then Home shows Quick Connect's.
@@ -83,7 +83,7 @@ fun VpnApp(vm: VpnViewModel) {
         connect = {
             val target = chosen?.takeIf { n -> vm.profiles.any { it.name == n } }
             when {
-                vm.profiles.isEmpty() -> vm.message = if (vm.unreadable) R.string.profiles_unreadable else R.string.failure_no_profile
+                vm.profiles.isEmpty() -> vm.message = UiMessage(if (vm.unreadable) R.string.profiles_unreadable else R.string.failure_no_profile)
                 target != null -> withConsent { vm.connect(target) }
                 else -> withConsent { vm.quickConnect() }
             }

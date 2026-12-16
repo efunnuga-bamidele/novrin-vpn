@@ -48,13 +48,37 @@ class ProfileVaultTest {
     }
 
     @Test
-    fun `a second profile of the same name is refused and the first stays`() {
-        val keys = SoftKeys()
-        val vault = ProfileVault(file, keys)
+    fun `the same profile again is a duplicate and the first stays`() {
+        val vault = ProfileVault(file, SoftKeys())
         val first = profile("Home")
         vault.add(first)
-        assertEquals(AddResult.DUPLICATE, vault.add(profile("Home")))
+        assertEquals(AddResult.DUPLICATE, vault.add(first))
         assertEquals(listOf(first), vault.list())
+    }
+
+    @Test
+    fun `a different profile under a taken name is stored under the first free NAME-n`() {
+        val vault = ProfileVault(file, SoftKeys())
+        val first = profile("home")
+        val second = profile("home")
+        val third = profile("home")
+        assertEquals(AddResult.ADDED, vault.add(first))
+        assertEquals(AddResult.AddedAs("home-2"), vault.add(second))
+        assertEquals(AddResult.AddedAs("home-3"), vault.add(third))
+        assertEquals(listOf(first, second.copy(name = "home-2"), third.copy(name = "home-3")), vault.list())
+    }
+
+    @Test
+    fun `a free name skips a taken one and a long name is cut to stay within 48 characters`() {
+        val vault = ProfileVault(file, SoftKeys())
+        val long = "a".repeat(48)
+        vault.add(profile("x-2"))
+        vault.add(profile("x"))
+        assertEquals(AddResult.AddedAs("x-3"), vault.add(profile("x")))
+        vault.add(profile(long))
+        assertEquals(AddResult.AddedAs("a".repeat(46) + "-2"), vault.add(profile(long)))
+        assertEquals(AddResult.AddedAs("a".repeat(46) + "-3"), vault.add(profile(long)))
+        assertTrue(vault.list()!!.all { WgConf.validName(it.name) })
     }
 
     @Test

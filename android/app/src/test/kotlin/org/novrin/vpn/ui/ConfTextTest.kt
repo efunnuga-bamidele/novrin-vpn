@@ -20,20 +20,21 @@ class ConfTextTest {
     @Test
     fun `an imported profile's message is what storing it answered`() {
         val imported = ConfResult.Imported(Fixtures.profile())
-        assertEquals(R.string.profile_added, importMessage(imported) { AddResult.ADDED })
-        assertEquals(R.string.profile_duplicate, importMessage(imported) { AddResult.DUPLICATE })
-        assertEquals(R.string.import_failed, importMessage(imported) { AddResult.FAILED })
-        assertEquals(R.string.profiles_unreadable, importMessage(imported) { AddResult.UNREADABLE })
+        assertEquals(UiMessage(R.string.profile_added), importMessage(imported) { AddResult.ADDED })
+        assertEquals(UiMessage(R.string.profile_added_as, "home-2"), importMessage(imported) { AddResult.AddedAs("home-2") })
+        assertEquals(UiMessage(R.string.profile_duplicate), importMessage(imported) { AddResult.DUPLICATE })
+        assertEquals(UiMessage(R.string.import_failed), importMessage(imported) { AddResult.FAILED })
+        assertEquals(UiMessage(R.string.profiles_unreadable), importMessage(imported) { AddResult.UNREADABLE })
     }
 
     @Test
     fun `a rejected import names its problem and stores nothing`() {
         var stored = 0
         val store = { _: org.novrin.vpn.core.Profile -> stored++; AddResult.ADDED }
-        assertEquals(R.string.conf_not_wireguard, importMessage(ConfResult.Rejected(ConfProblem.NOT_WIREGUARD), store))
-        assertEquals(R.string.conf_too_large, importMessage(ConfResult.Rejected(ConfProblem.TOO_LARGE), store))
-        assertEquals(R.string.conf_bad_dns, importMessage(ConfResult.Rejected(ConfProblem.BAD_DNS), store))
-        assertEquals(R.string.conf_no_peer, importMessage(ConfResult.Rejected(ConfProblem.NO_PEER), store))
+        assertEquals(UiMessage(R.string.conf_not_wireguard), importMessage(ConfResult.Rejected(ConfProblem.NOT_WIREGUARD), store))
+        assertEquals(UiMessage(R.string.conf_too_large), importMessage(ConfResult.Rejected(ConfProblem.TOO_LARGE), store))
+        assertEquals(UiMessage(R.string.conf_bad_dns), importMessage(ConfResult.Rejected(ConfProblem.BAD_DNS), store))
+        assertEquals(UiMessage(R.string.conf_no_peer), importMessage(ConfResult.Rejected(ConfProblem.NO_PEER), store))
         assertEquals(0, stored)
     }
 

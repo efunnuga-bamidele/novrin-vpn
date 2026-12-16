@@ -13,13 +13,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.novrin.vpn.core.ConfResult
+import org.novrin.vpn.core.Failure
 import org.novrin.vpn.core.LastProfile
 import org.novrin.vpn.core.LastProfileState
-import org.novrin.vpn.core.Profile
+import org.novrin.vpn.core.ProfileSummary
 import org.novrin.vpn.core.ServiceControl
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.core.WgConf
 import org.novrin.vpn.data.RemoveResult
+import org.novrin.vpn.ui.UiMessage
 import org.novrin.vpn.ui.importMessage
 import org.novrin.vpn.ui.inUse
 import org.novrin.vpn.ui.look.NovrinStyle
@@ -31,8 +33,8 @@ import org.novrin.vpn.vpn.NovrinVpnService
 class VpnViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
 
-    /** The imported server profiles, in import order. */
-    var profiles by mutableStateOf<List<Profile>>(emptyList())
+    /** The imported server profiles, in import order: names and servers only, no key. */
+    var profiles by mutableStateOf<List<ProfileSummary>>(emptyList())
         private set
     /** The stored profiles are there but cannot be opened now (the Keystore failing): not the same as none. */
     var unreadable by mutableStateOf(false)
@@ -44,7 +46,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
     var style by mutableStateOf(NovrinStyle.Novrin)
         private set
     /** A one-off message (string resource) for the snackbar. */
-    var message by mutableStateOf<Int?>(null)
+    var message by mutableStateOf<UiMessage?>(null)
 
     init {
         viewModelScope.launch { reload() }
@@ -58,7 +60,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun reload() {
         val (p, l) = withContext(Dispatchers.IO) { Stores.profiles(ctx).list() to Stores.lastProfile(ctx).load() }
-        profiles = p.orEmpty()
+        profiles = p.orEmpty().map { it.summary() }
         unreadable = p == null
         last = l
         style = withContext(Dispatchers.IO) { Stores.style(ctx).load() }
@@ -85,7 +87,7 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
                     ?.let { WgConf.nameFrom(name) to WgConf.decode(it) }
             } catch (_: IOException) { null } catch (_: SecurityException) { null }
         }
-        if (read == null) message = R.string.import_unreadable else store { WgConf.parse(read.first, read.second) }
+        if (read == null) message = UiMessage(R.string.import_unreadable) else store { WgConf.parse(read.first, read.second) }
     }
 
     /** Removes the profile named [name]; the VPN goes down first when it is up (or on its way) on it. */
@@ -93,11 +95,11 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
         if (inUse(VpnState.status.value) == name) disconnect()
         val removed = withContext(Dispatchers.IO) { Stores.profiles(ctx).remove(name) }
         reload()
-        message = when (removed) {
+        message = UiMessage(when (removed) {
             RemoveResult.REMOVED -> R.string.profile_removed
             RemoveResult.FAILED -> R.string.remove_failed
             RemoveResult.UNREADABLE -> R.string.profiles_unreadable
-        }
+        })
     }
 
     fun setStyle(s: NovrinStyle) = viewModelScope.launch {
@@ -116,11 +118,11 @@ class VpnViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Quick Connect in the app: the last profile (or the first), or a message saying what is missing. */
     fun quickConnect() {
-        val (profile, failure) = ServiceControl.target(LastProfile.quickConnect(last, profiles))
-        if (profile != null) connect(profile.name) else message = Notices.failureText(failure!!)
+        val name = LastProfile.pick(last, profiles.map { it.name })
+        if (name != null) connect(name) else message = UiMessage(if (unreadable) R.string.profiles_unreadable else Notices.failureText(Failure.NO_PROFILE))
     }
 
-    fun consentRefused() { message = R.string.consent_refused }
+    fun consentRefused() { message = UiMessage(R.string.consent_refused) }
 }
 
 private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {

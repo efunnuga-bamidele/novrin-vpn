@@ -31,5 +31,16 @@ class LastProfileTest {
         assertEquals(QuickConnect.Connect(home), LastProfile.quickConnect(LastProfileState(true, null), both))
         assertEquals(QuickConnect.Connect(office), LastProfile.quickConnect(LastProfileState(false, null), listOf(office)))
         assertEquals(QuickConnect.NoProfile, LastProfile.quickConnect(LastProfileState(true, "Home"), emptyList()))
+        assertEquals(QuickConnect.Unreadable, LastProfile.quickConnect(LastProfileState(true, "Home"), null))
+    }
+
+    @Test
+    fun `pick chooses by name alone the way quick connect does`() {
+        val names = listOf("Home", "Office")
+        assertEquals("Office", LastProfile.pick(LastProfileState(true, "Office"), names))
+        assertEquals("Home", LastProfile.pick(LastProfileState(false, "Office"), names))
+        assertEquals("Home", LastProfile.pick(LastProfileState(true, "Gone"), names))
+        assertEquals("Home", LastProfile.pick(LastProfileState(true, null), names))
+        assertEquals(null, LastProfile.pick(LastProfileState(true, "Home"), emptyList()))
     }
 }

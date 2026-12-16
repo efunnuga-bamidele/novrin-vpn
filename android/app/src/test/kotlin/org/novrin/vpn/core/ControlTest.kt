@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.novrin.vpn.R
+import org.novrin.vpn.vpn.Notices
 
 class ControlTest {
     private val home = Fixtures.profile("Home")
@@ -43,6 +45,16 @@ class ControlTest {
     fun `quick connect either names a profile or a reason to stay down`() {
         assertEquals(home to null, ServiceControl.target(QuickConnect.Connect(home)))
         assertEquals(null to Failure.NO_PROFILE, ServiceControl.target(QuickConnect.NoProfile))
+        assertEquals(null to Failure.PROFILES_LOCKED, ServiceControl.target(QuickConnect.Unreadable))
+    }
+
+    @Test
+    fun `profiles that cannot be opened are locked, not none, for an explicit connect and for quick connect`() {
+        assertEquals(null to Failure.PROFILES_LOCKED, ServiceControl.target("Home", null))
+        assertEquals(null to Failure.PROFILES_LOCKED, ServiceControl.target(LastProfile.quickConnect(LastProfileState(), null)))
+        assertEquals(null to Failure.NO_PROFILE, ServiceControl.target(LastProfile.quickConnect(LastProfileState(), emptyList())))
+        assertEquals(TileAction.OPEN_APP, TileDecision.onTap(VpnStatus.Down, true) { LastProfile.quickConnect(LastProfileState(), null) })
+        assertEquals(R.string.failure_profiles_locked, Notices.failureText(Failure.PROFILES_LOCKED))
     }
 
     @Test

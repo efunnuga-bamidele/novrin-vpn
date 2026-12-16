@@ -25,13 +25,20 @@ data class LastProfileState(val reconnectLast: Boolean = true, val profile: Stri
 sealed interface QuickConnect {
     data class Connect(val profile: Profile) : QuickConnect
     data object NoProfile : QuickConnect
+    /** The stored profiles cannot be opened now: not the same as none. */
+    data object Unreadable : QuickConnect
 }
 
 /** Quick Connect, the Quick Settings tile and the always-on start all ask this. */
 object LastProfile {
     /** The last profile when reconnect_last is on and it is still there, else the first (the only) one, else none. */
-    fun quickConnect(state: LastProfileState, profiles: List<Profile>): QuickConnect {
-        val last = state.profile?.takeIf { state.reconnectLast }?.let { n -> profiles.firstOrNull { it.name == n } }
-        return (last ?: profiles.firstOrNull())?.let { QuickConnect.Connect(it) } ?: QuickConnect.NoProfile
+    fun quickConnect(state: LastProfileState, profiles: List<Profile>?): QuickConnect {
+        if (profiles == null) return QuickConnect.Unreadable
+        val name = pick(state, profiles.map { it.name })
+        return profiles.firstOrNull { it.name == name }?.let { QuickConnect.Connect(it) } ?: QuickConnect.NoProfile
     }
+
+    /** [quickConnect]'s choice by name alone, for the UI, which never holds a full profile: null with none stored. */
+    fun pick(state: LastProfileState, names: List<String>): String? =
+        state.profile?.takeIf { state.reconnectLast && it in names } ?: names.firstOrNull()
 }

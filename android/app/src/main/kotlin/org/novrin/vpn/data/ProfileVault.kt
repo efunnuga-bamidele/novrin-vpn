@@ -5,7 +5,15 @@ import org.novrin.vpn.core.ConfResult
 import org.novrin.vpn.core.Profile
 import org.novrin.vpn.core.WgConf
 
-enum class AddResult { ADDED, DUPLICATE, FAILED, UNREADABLE }
+sealed interface AddResult {
+    data object ADDED : AddResult
+    /** Stored, but under [name]: the one it came with was taken by a different profile. */
+    data class AddedAs(val name: String) : AddResult
+    /** The same profile is already stored. */
+    data object DUPLICATE : AddResult
+    data object FAILED : AddResult
+    data object UNREADABLE : AddResult
+}
 
 /** REMOVED also when it was not there; UNREADABLE when the stored profiles cannot be opened now. */
 enum class RemoveResult { REMOVED, FAILED, UNREADABLE }
@@ -46,12 +54,22 @@ class ProfileVault(private val sealed: SealedFile) {
     /** The stored profiles, in import order; null when the file is there but cannot be opened now. */
     fun list(): List<Profile>? = synchronized(lock) { read() }
 
-    /** Adds [profile] after the others; a profile of the same name is refused, not replaced. */
+    /**
+     * Adds [profile] after the others. The same profile again is DUPLICATE; a different one under
+     * a taken name is stored under the first free "NAME-2", "NAME-3", ... (NAME cut to keep the
+     * name within [WgConf.MAX_NAME]) and answers [AddResult.AddedAs]. Nothing is replaced.
+     */
     fun add(profile: Profile): AddResult = synchronized(lock) {
         val profiles = read() ?: return AddResult.UNREADABLE
-        if (profiles.any { it.name == profile.name }) return AddResult.DUPLICATE
-        if (write(profiles + profile)) AddResult.ADDED else AddResult.FAILED
+        val taken = profiles.map { it.name }.toSet()
+        if (profile.name !in taken) return if (write(profiles + profile)) AddResult.ADDED else AddResult.FAILED
+        if (profiles.any { it == profile }) return AddResult.DUPLICATE
+        val free = freeName(profile.name, taken)
+        if (write(profiles + profile.copy(name = free))) AddResult.AddedAs(free) else AddResult.FAILED
     }
+
+    private fun freeName(name: String, taken: Set<String>): String =
+        generateSequence(2) { it + 1 }.map { n -> "-$n".let { name.take(WgConf.MAX_NAME - it.length) + it } }.first { it !in taken }
 
     /**
      * Removes the profile named [name]; REMOVED when it is no longer stored. The last one going

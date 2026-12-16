@@ -38,7 +38,7 @@ class VpnScreensTest {
         status = VpnStatus.Down, connectedAt = null, profiles = emptyList(), chosen = null, lastProfile = null,
         reconnectLast = true, version = "2.0.0",
     )
-    private val base = empty.copy(profiles = profiles, lastProfile = "home")
+    private val base = empty.copy(profiles = profiles.map { it.summary() }, lastProfile = "home")
     private val actions = VpnActions({}, {}, {}, {}, {}, {}, {}, {})
 
     private fun shot(name: String, state: VpnScreenState, sheet: Sheet = Sheet.None, fontScale: Float = 1f, style: NovrinStyle = NovrinStyle.Novrin) =
@@ -69,7 +69,7 @@ class VpnScreensTest {
 
     @Test fun connectedLongNameFont13() {
         val long = profile("my-parents-house-in-the-countryside", "a-rather-long-dynamic-name.duckdns.org")
-        shot("connected-long-font13", up(base.copy(profiles = profiles + long), long.name), fontScale = 1.3f)
+        shot("connected-long-font13", up(base.copy(profiles = base.profiles + long.summary()), long.name), fontScale = 1.3f)
     }
 
     @Test fun profilesSheet() = shot("profiles-sheet", up(base, "cabin"), Sheet.Profiles)

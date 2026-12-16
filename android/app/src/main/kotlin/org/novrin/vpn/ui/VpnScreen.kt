@@ -96,8 +96,7 @@ import kotlinx.coroutines.delay
 import org.novrin.vpn.R
 import org.novrin.vpn.core.LastProfile
 import org.novrin.vpn.core.LastProfileState
-import org.novrin.vpn.core.Profile
-import org.novrin.vpn.core.QuickConnect
+import org.novrin.vpn.core.ProfileSummary
 import org.novrin.vpn.core.VpnStatus
 import org.novrin.vpn.ui.look.ActionMode
 import org.novrin.vpn.ui.look.GlassCard
@@ -135,7 +134,7 @@ private val ACTION_MIN = 136.dp
 data class VpnScreenState(
     val status: VpnStatus,
     val connectedAt: Long?,
-    val profiles: List<Profile>,
+    val profiles: List<ProfileSummary>,
     val chosen: String?,
     val lastProfile: String?,
     val reconnectLast: Boolean,
@@ -148,7 +147,7 @@ class VpnActions(
     val connect: () -> Unit,
     val disconnect: () -> Unit,
     /** A profile picked in the list. */
-    val pick: (Profile) -> Unit,
+    val pick: (ProfileSummary) -> Unit,
     val setReconnectLast: (Boolean) -> Unit,
     val importFile: () -> Unit,
     val scanQr: () -> Unit,
@@ -175,10 +174,11 @@ internal fun inUse(status: VpnStatus): String? = when (status) {
  * The profile Home shows and Connect uses: the one in use, else the one picked this session, else
  * Quick Connect's (the last one when "Reconnect to my last profile" is on, else the first); null with none stored.
  */
-internal fun shownProfile(state: VpnScreenState): Profile? {
+internal fun shownProfile(state: VpnScreenState): ProfileSummary? {
     val name = inUse(state.status) ?: state.chosen
     return state.profiles.firstOrNull { it.name == name }
-        ?: (LastProfile.quickConnect(LastProfileState(state.reconnectLast, state.lastProfile), state.profiles) as? QuickConnect.Connect)?.profile
+        ?: LastProfile.pick(LastProfileState(state.reconnectLast, state.lastProfile), state.profiles.map { it.name })
+            ?.let { n -> state.profiles.firstOrNull { it.name == n } }
 }
 
 @Composable
@@ -293,7 +293,7 @@ private fun SquareButton(glyph: Glyph, description: String, enabled: Boolean = t
 
 /** Hero and tiles on top, the round button centred in what is left (scrolls when the screen is short). */
 @Composable
-private fun MainColumn(state: VpnScreenState, shown: Profile?, expanded: Boolean, actions: VpnActions, tiles: @Composable () -> Unit, modifier: Modifier) {
+private fun MainColumn(state: VpnScreenState, shown: ProfileSummary?, expanded: Boolean, actions: VpnActions, tiles: @Composable () -> Unit, modifier: Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val viewport = maxHeight
         Layout(
@@ -327,7 +327,7 @@ private fun ActionButton(state: VpnScreenState, actions: VpnActions) {
 }
 
 @Composable
-private fun Hero(state: VpnScreenState, shown: Profile?, expanded: Boolean) {
+private fun Hero(state: VpnScreenState, shown: ProfileSummary?, expanded: Boolean) {
     val status = state.status
     val hero = when (status) {
         is VpnStatus.Connected -> HeroState.Connected
@@ -354,12 +354,12 @@ private fun Hero(state: VpnScreenState, shown: Profile?, expanded: Boolean) {
             val line = NovrinType.Body.copy(color = NovrinColors.Text.copy(alpha = .86f), textAlign = TextAlign.Center)
             // TalkBack reads the state line when it changes (not the ticking clock below it).
             val title = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-            val server: @Composable (Profile) -> Unit = { Text(stringResource(R.string.hero_profile, it.name, it.endpointHost), style = line) }
+            val server: @Composable (ProfileSummary) -> Unit = { Text(stringResource(R.string.hero_profile, it.name, it.host), style = line) }
             when (status) {
                 is VpnStatus.Connected -> {
                     Text(stringResource(R.string.hero_connected, status.profile), title, style = NovrinType.HeroTitle, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(2.dp))
-                    shown?.let { Text(stringResource(R.string.hero_server, it.endpointHost), style = line) }
+                    shown?.let { Text(stringResource(R.string.hero_server, it.host), style = line) }
                     state.connectedAt?.let {
                         Spacer(Modifier.height(4.dp))
                         ConnectedFor(it, line)
@@ -403,7 +403,7 @@ private fun ConnectedFor(since: Long, style: TextStyle) {
 private fun TileLabel(text: String) = Text(text, style = NovrinType.TileLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun Tiles(state: VpnScreenState, shown: Profile?, expanded: Boolean, onProfiles: (() -> Unit)?, onKillSwitch: () -> Unit, actions: VpnActions) {
+private fun Tiles(state: VpnScreenState, shown: ProfileSummary?, expanded: Boolean, onProfiles: (() -> Unit)?, onKillSwitch: () -> Unit, actions: VpnActions) {
     val pad = PaddingValues(horizontal = NovrinSpace.S12, vertical = NovrinSpace.S8)
     val profileMin by animateDpAsState(if (expanded) 64.dp else 76.dp, motionSpec(LayoutSpring), label = "tile")
     val tileMin by animateDpAsState(if (expanded) 52.dp else 60.dp, motionSpec(LayoutSpring), label = "tiles")
@@ -415,7 +415,7 @@ private fun Tiles(state: VpnScreenState, shown: Profile?, expanded: Boolean, onP
                 Column(Modifier.weight(1f)) {
                     TileLabel(stringResource(R.string.profile_tile))
                     Text(shown?.name ?: stringResource(R.string.profile_none), style = NovrinType.TileValue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(shown?.endpointHost ?: stringResource(R.string.profile_none_note), style = NovrinType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shown?.host ?: stringResource(R.string.profile_none_note), style = NovrinType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (onProfiles != null) GlyphIcon(Glyph.Chevron, size = 16.dp)
             }
@@ -541,7 +541,7 @@ private fun ColumnScope.ProfilesContent(
 }
 
 @Composable
-private fun ProfileRow(p: Profile, selected: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
+private fun ProfileRow(p: ProfileSummary, selected: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(NovrinRadii.Row)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (selected) LocalStyle.current.palette.selected else Color.Transparent, shape),
@@ -555,7 +555,7 @@ private fun ProfileRow(p: Profile, selected: Boolean, onClick: () -> Unit, onRem
             Spacer(Modifier.width(NovrinSpace.S12))
             Column(Modifier.weight(1f)) {
                 Text(p.name, style = NovrinType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(p.endpointHost, style = NovrinType.Caption.copy(color = NovrinColors.Text2), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.host, style = NovrinType.Caption.copy(color = NovrinColors.Text2), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Canvas(Modifier.size(20.dp)) {
                 val r = size.minDimension / 2f

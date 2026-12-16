@@ -14,6 +14,7 @@
     <string name="consent_refused">Android\'s VPN permission was not given, so the app cannot connect.</string>
     <string name="notice_not_connected">Novrin VPN did not connect</string>
 
+    <string name="failure_profiles_locked">Your saved profiles can\'t be opened right now. Open Novrin VPN.</string>
     <string name="failure_no_profile">No server profile yet. Open the app and import a WireGuard profile from your Novrin Server.</string>
     <string name="failure_profile_gone">That profile is no longer on this phone. Open the app and choose another.</string>
     <string name="failure_no_network">Could not reach the server. Check the internet connection.</string>
@@ -66,6 +67,7 @@
     <string name="conf_bad_keepalive">The profile\'s PersistentKeepalive is not a number of seconds.</string>
     <string name="conf_bad_name">That name cannot be used for a profile.</string>
     <string name="profile_added">Profile added.</string>
+    <string name="profile_added_as">Added as \"%1$s\".</string>
     <string name="profile_duplicate">A profile with that name is already on this phone. Remove it first to import it again.</string>
     <string name="profile_removed">Profile removed.</string>
     <string name="remove_failed">The profile could not be removed. Try again.</string>

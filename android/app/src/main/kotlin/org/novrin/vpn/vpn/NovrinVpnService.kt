@@ -62,7 +62,7 @@ class NovrinVpnService : GoBackend.VpnService() {
     )
 
     private fun connect(cmd: ServiceCommand) {
-        val profiles = Stores.profiles(this).list().orEmpty()
+        val profiles = Stores.profiles(this).list()
         val store = Stores.lastProfile(this)
         val (profile, failure) = when (cmd) {
             is ServiceCommand.Connect -> ServiceControl.target(cmd.profileName, profiles)

@@ -6,6 +6,8 @@ enum class Failure {
     NO_PROFILE,
     /** The profile asked for is no longer stored. */
     PROFILE_GONE,
+    /** The stored profiles are there but cannot be opened now: not the same as none. */
+    PROFILES_LOCKED,
     NO_NETWORK,
     TUNNEL,
 }
@@ -72,11 +74,14 @@ object ServiceControl {
     fun target(quick: QuickConnect): Pair<Profile?, Failure?> = when (quick) {
         is QuickConnect.Connect -> quick.profile to null
         QuickConnect.NoProfile -> null to Failure.NO_PROFILE
+        QuickConnect.Unreadable -> null to Failure.PROFILES_LOCKED
     }
 
-    /** The profile named [name] for an explicit connect, or why not. */
-    fun target(name: String, profiles: List<Profile>): Pair<Profile?, Failure?> =
-        profiles.firstOrNull { it.name == name }?.let { it to null } ?: (null to (if (profiles.isEmpty()) Failure.NO_PROFILE else Failure.PROFILE_GONE))
+    /** The profile named [name] for an explicit connect, or why not; [profiles] null when the vault cannot be opened. */
+    fun target(name: String, profiles: List<Profile>?): Pair<Profile?, Failure?> = when {
+        profiles == null -> null to Failure.PROFILES_LOCKED
+        else -> profiles.firstOrNull { it.name == name }?.let { it to null } ?: (null to (if (profiles.isEmpty()) Failure.NO_PROFILE else Failure.PROFILE_GONE))
+    }
 }
 
 enum class TileAction { DISCONNECT, CONNECT, OPEN_APP }

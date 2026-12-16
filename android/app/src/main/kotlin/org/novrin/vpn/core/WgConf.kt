@@ -1,5 +1,8 @@
 package org.novrin.vpn.core
 
+/** A stored profile as the UI knows it: its name and server, never a key. */
+data class ProfileSummary(val name: String, val host: String, val port: Int)
+
 /**
  * One WireGuard server profile the user imported (a .conf from their own Novrin Server): its
  * [Interface] and its one [Peer]. [toString] never shows the private or preshared key; nothing
@@ -22,6 +25,9 @@ data class Profile(
         "Profile(name=$name, privateKey=[hidden], addresses=$addresses, dns=$dns, mtu=$mtu, publicKey=$publicKey, " +
             "presharedKey=${if (presharedKey == null) "none" else "[hidden]"}, allowedIps=$allowedIps, " +
             "endpoint=$endpoint, keepalive=$keepalive)"
+
+    /** What the screens show of it: no key. */
+    fun summary() = ProfileSummary(name, endpointHost, endpointPort)
 
     /** HOST:PORT, an IPv6 host in brackets. */
     val endpoint: String get() = "${bracketed(endpointHost)}:$endpointPort"
@@ -71,7 +77,8 @@ object WgConf {
     fun decode(bytes: ByteArray): String = String(bytes, Charsets.UTF_8).removePrefix(BOM.toString())
 
     private val KEY = Regex("[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=")
-    private val NAME = Regex("[A-Za-z0-9_.-]{1,48}")
+    const val MAX_NAME = 48
+    private val NAME = Regex("[A-Za-z0-9_.-]{1,$MAX_NAME}")
     private val NUMBER = Regex("0|[1-9][0-9]{0,4}")
     private val HOSTNAME = Regex("""[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?""")
 
@@ -80,7 +87,7 @@ object WgConf {
     /** A profile name from a file name: "home-server.conf" gives "home-server"; [DEFAULT_NAME] when nothing usable is left. */
     fun nameFrom(fileName: String?): String {
         val base = fileName.orEmpty().substringAfterLast('/').removeSuffix(".conf")
-        val cleaned = base.replace(Regex("[^A-Za-z0-9_.-]+"), "-").trim('-', '.').take(48).trimEnd('-', '.')
+        val cleaned = base.replace(Regex("[^A-Za-z0-9_.-]+"), "-").trim('-', '.').take(MAX_NAME).trimEnd('-', '.')
         return cleaned.takeIf(::validName) ?: DEFAULT_NAME
     }
 
