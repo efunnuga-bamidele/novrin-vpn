@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **New**: Novrin VPN for Mac (Apple Silicon), from the Novrin Store or the release's `.dmg`.
+  - Lives in the menu bar and opens as a window. Import your server's `.conf` (file picker or
+    drag it onto the window); the profile is encrypted with a key in your Keychain and the
+    private key is never shown.
+  - Connect, Disconnect and "Reconnect to my last profile". The WireGuard tools are bundled; connecting
+    and kill-switch changes ask for your administrator password.
+  - **Kill switch** with macOS's pf firewall: only the tunnel, your server and the local network
+    get through, no DNS leaves the Mac outside the tunnel, and it stays on after a restart until
+    you turn it off.
+  - Not on Mac: "Add a device" (acting as the server) and connecting on open Wi-Fi. After a
+    network change, disconnect and connect again. Quitting the app leaves a connected tunnel up.
+  - The first open needs Open Anyway in System Settings, Privacy & Security.
+
 ## 2.0.1
 
 - **Add a device** (server PC): when Novrin Server cannot save the device file in your home

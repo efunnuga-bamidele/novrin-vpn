@@ -58,6 +58,41 @@ be signed with the same key. A release run without all four secrets fails before
 names the missing ones. Without the keystore variables a local `assembleRelease` builds an
 unsigned `app-release-unsigned.apk`.
 
+## Mac
+
+Novrin VPN for Mac. Install it from the Novrin Store, or download `novrin-vpn-X.Y.Z-arm64.dmg` from
+the [latest release](https://github.com/efunnuga-bamidele/novrin-vpn/releases/latest) and drag it
+to Applications. Apple Silicon Macs only for now.
+
+The first time you open it, macOS says it can't check the developer. Open System Settings, then
+Privacy & Security, and choose Open Anyway (on older macOS, right-click the app and choose Open).
+You only need to do this once.
+
+- **Menu bar and window**: it lives in the menu bar (a globe, filled when connected) and opens as
+  a window.
+- **Your own server**: import the `.conf` your server made, with the file picker or by dragging it
+  onto the window. The profile is encrypted with a key in your Mac's Keychain, and the private
+  key is never shown.
+- **Connect and Disconnect**; "Reconnect to my last profile". Connecting and changing the kill
+  switch ask for your administrator password. The WireGuard tools are bundled, so there is
+  nothing else to install.
+- **Kill switch**: macOS's built-in pf firewall blocks everything except the tunnel, your server
+  and the local network. It stays on after a restart until you turn it off. While it is on, no
+  DNS leaves the Mac outside the tunnel (only the app's helper may look up your server's name,
+  just before connecting). Hotel and café Wi-Fi sign-in pages won't load while it is on: turn it
+  off to sign in, then on again.
+
+Not on Mac: acting as the VPN server ("Add a device"), and connecting on open Wi-Fi (macOS only
+shows a Wi-Fi network's security to apps with location access). After a network change,
+disconnect and connect again: DNS and the route to your server are not re-applied automatically.
+Quitting the app leaves a connected tunnel up, so Disconnect first.
+
+The Electron project is in `macos/` (Node 22, Homebrew `wireguard-tools`):
+
+```
+cd macos && npm ci && npm test && npm run dist:mac
+```
+
 ## Layout
 
 | Path | Installed as |
