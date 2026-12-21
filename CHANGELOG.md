@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 - **New**: Novrin VPN for Mac (Apple Silicon), from the Novrin Store or the release's `.dmg`.
   - Lives in the menu bar and opens as a window. Import your server's `.conf` (file picker or
@@ -14,6 +14,8 @@
   - Not on Mac: "Add a device" (acting as the server) and connecting on open Wi-Fi. After a
     network change, disconnect and connect again. Quitting the app leaves a connected tunnel up.
   - The first open needs Open Anyway in System Settings, Privacy & Security.
+- The Mac window moves like the Linux app: turning globe, ripples and a progress ring while it connects.
+- The administrator helper runs from a root-owned copy in /Library/Application Support/Novrin VPN, with a clean environment; a kill switch that can't take effect at startup stays set and shows a warning with Try again.
 
 ## 2.0.1
 
