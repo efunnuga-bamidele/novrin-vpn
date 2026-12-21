@@ -10,7 +10,7 @@
 #                     as ::/1 + 8000::/1), and the DNS servers on every network service (put back on down)
 #   down              take the tunnel down and put the DNS servers back
 #   killswitch-on --rules FILE --uid N
-#                     load the app's pf rules into the anchor com.apple/org.novrin.vpn, enable pf, and
+#                     load the app's pf rules into the anchor com.apple/100.org.novrin.vpn, enable pf, and
 #                     install a LaunchDaemon (and a root-owned copy of this helper) that loads them at boot
 #   killswitch-off    remove the rules, the LaunchDaemon and the copy; pf goes back to how it was
 #   restore           at boot (the LaunchDaemon): load the saved rules again
@@ -37,7 +37,10 @@ SUPPORT="${ROOT}/Library/Application Support/Novrin VPN"
 LABEL=org.novrin.vpn.killswitch
 DAEMON_DIR="${ROOT}/Library/LaunchDaemons"
 DAEMON="${DAEMON_DIR}/${LABEL}.plist"
-ANCHOR=com.apple/org.novrin.vpn
+# Under com.apple/ (macOS's pf.conf evaluates every anchor there, in name order), before Apple's
+# own numbered anchors. OLD_ANCHOR: the name earlier versions used, flushed on load and off.
+ANCHOR=com.apple/100.org.novrin.vpn
+OLD_ANCHOR=com.apple/org.novrin.vpn
 SESSION_MARK='# session rules (the tunnel), added by the helper'
 # The kill switch blocks DNS outside the tunnel. Only while this helper looks up a server name is
 # root's own DNS let out (dig runs as root; macOS's resolver for apps, mDNSResponder, does not).
@@ -209,6 +212,7 @@ pf_load() {  # load the anchor (macOS's own rules first, if pf has none) and ena
     if ! pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then
         pfctl -q -f /etc/pf.conf >/dev/null 2>&1 || err "macOS's own pf rules did not load"
     fi
+    pfctl -q -a "${OLD_ANCHOR}" -F all >/dev/null 2>&1
     pf_rules | pfctl -q -a "${ANCHOR}" -f - || { err "pf refused the kill switch rules"; return 1; }
     if [[ ! -s "${RUN}/pf.token" ]]; then
         token="$(pfctl -E 2>&1 | sed -n 's/^Token : \([0-9][0-9]*\)$/\1/p' | head -n 1)"
@@ -263,6 +267,7 @@ killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
     remove_in "${DAEMON_DIR}" "${LABEL}.plist" || rc=1
     launchctl bootout "system/${LABEL}" >/dev/null 2>&1
     pfctl -q -a "${ANCHOR}" -F all >/dev/null 2>&1 || { err "could not remove the kill switch rules"; rc=1; }
+    pfctl -q -a "${OLD_ANCHOR}" -F all >/dev/null 2>&1
     token="$(cat "${RUN}/pf.token" 2>/dev/null)"
     if [[ "${token}" =~ ^[0-9]+$ ]]; then pfctl -q -X "${token}" >/dev/null 2>&1 || err "pf's enable token was already released"; fi
     remove_in "${RUN}" pf.token

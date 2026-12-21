@@ -166,7 +166,8 @@ test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunne
   assert.ok(t.exists('Library/Application Support/Novrin VPN/novrin-vpn-helper'));
   const plist = t.read('Library/LaunchDaemons/org.novrin.vpn.killswitch.plist');
   assert.match(plist, /<string>\/Library\/Application Support\/Novrin VPN\/novrin-vpn-helper<\/string>\s*<string>restore<\/string>/);
-  assert.ok(t.calls().includes('pfctl -q -a com.apple/org.novrin.vpn -f -'));
+  assert.ok(t.calls().includes('pfctl -q -a com.apple/100.org.novrin.vpn -f -'));
+  assert.ok(t.calls().includes('pfctl -q -a com.apple/org.novrin.vpn -F all'), 'the anchor of earlier versions is flushed on load');
   assert.equal(t.read('var/run/novrin-vpn/pf.token').trim(), '12345');
   assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=loaded\n');
   assert.ok(!t.read('pf.loaded').includes('utun'));
@@ -176,7 +177,7 @@ test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunne
   assert.deepEqual(t.read('pf.at-dig').split('\n').slice(0, -1), pf.rules().replace(`${pf.SESSION_MARK}\n`, `${pf.SESSION_MARK}\n${pf.RESOLVE_RULE}\n`).split('\n').slice(0, -1));
   assert.equal(t.read('pf.loaded'), pf.rules().replace(`${pf.SESSION_MARK}\n`,
     `${pf.SESSION_MARK}\n${pf.sessionRules('utun9', [{ ip: '203.0.113.7', port: 51820 }]).join('\n')}\n`));
-  assert.ok(t.calls().indexOf(`pfctl -q -a com.apple/org.novrin.vpn -f -`) < t.calls().findIndex(l => l.startsWith('wg setconf')));
+  assert.ok(t.calls().indexOf(`pfctl -q -a com.apple/100.org.novrin.vpn -f -`) < t.calls().findIndex(l => l.startsWith('wg setconf')));
   assert.equal(t.run(['down']).status, 0);
   assert.ok(!t.read('pf.loaded').includes('utun9'));
   t.done();
@@ -236,11 +237,12 @@ test('kill switch off: anchor flushed, token released, boot job and copies gone;
   assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
   fs.writeFileSync(path.join(t.root, 'calls.log'), '');
   assert.equal(t.run(['restore']).status, 0);
-  assert.ok(t.calls().includes('pfctl -q -a com.apple/org.novrin.vpn -f -'), 'restore loads the saved rules');
+  assert.ok(t.calls().includes('pfctl -q -a com.apple/100.org.novrin.vpn -f -'), 'restore loads the saved rules');
   const r = t.run(['killswitch-off']);
   assert.equal(r.status, 0, r.stderr);
   const c = t.calls();
-  assert.ok(c.includes('pfctl -q -a com.apple/org.novrin.vpn -F all'));
+  assert.ok(c.includes('pfctl -q -a com.apple/100.org.novrin.vpn -F all'));
+  assert.ok(c.includes('pfctl -q -a com.apple/org.novrin.vpn -F all'), 'the anchor of earlier versions is flushed too');
   assert.ok(c.includes('pfctl -q -X 12345'));
   assert.ok(c.includes('launchctl bootout system/org.novrin.vpn.killswitch'));
   for (const gone of ['Library/LaunchDaemons/org.novrin.vpn.killswitch.plist', 'Library/Application Support/Novrin VPN/killswitch.pf',

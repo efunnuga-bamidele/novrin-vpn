@@ -1,6 +1,8 @@
 'use strict';
-// The kill switch's pf rules, loaded by the helper into the anchor com.apple/org.novrin.vpn (macOS's
-// own /etc/pf.conf evaluates every anchor under com.apple/, so /etc/pf.conf is never edited).
+// The kill switch's pf rules, loaded by the helper into the anchor com.apple/100.org.novrin.vpn (macOS's
+// own /etc/pf.conf evaluates every anchor under com.apple/, in name order, so /etc/pf.conf is never
+// edited; "100." sorts it before Apple's own numbered anchors, such as 200.AirDrop and 250.ApplicationFirewall).
+// Earlier versions used com.apple/org.novrin.vpn: the helper flushes that one too.
 // Allowed: loopback, DHCP and the LAN, but no DNS outside the tunnel: a query to the router would
 // say where you go while the VPN is down. At the "session" line the helper adds, while it connects,
 // the server's address on its port and the tunnel interface. To find a server by name it resolves it
@@ -8,7 +10,7 @@
 // is not root, so no app's lookup passes). Everything else is dropped.
 const { isIP } = require('./conf');
 
-const ANCHOR = 'com.apple/org.novrin.vpn';
+const ANCHOR = 'com.apple/100.org.novrin.vpn';
 const SESSION_MARK = '# session rules (the tunnel), added by the helper';
 const LAN4 = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32'];
 const LAN6 = ['fe80::/10', 'fc00::/7', 'ff00::/8'];

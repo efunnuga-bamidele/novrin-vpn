@@ -26,7 +26,7 @@ test('every rule line is one the helper accepts', () => {
   for (const l of pf.rules().split('\n')) assert.ok(l === '' || l.startsWith('#') || re.test(l), l);
 });
 test('session rules: each resolved server, then the tunnel; bad endpoints are refused', () => {
-  assert.equal(pf.ANCHOR, 'com.apple/org.novrin.vpn');
+  assert.equal(pf.ANCHOR, 'com.apple/100.org.novrin.vpn');
   assert.deepEqual(pf.sessionRules('utun5'), ['pass quick on utun5 all']);
   assert.deepEqual(pf.sessionRules('utun5', [{ ip: '203.0.113.7', port: 51820 }, { ip: '2001:db8::1', port: 1 }]), [
     'pass out quick inet proto udp from any to 203.0.113.7 port 51820',
