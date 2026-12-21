@@ -217,7 +217,9 @@ button:disabled { cursor: default; opacity: .5; }
 .round:disabled[data-mode="idle"] { opacity: .5; }
 .round:focus-visible { outline-offset: 6px; border-radius: 50%; }
 #round-label { position: relative; max-width: 72px; text-align: center; font-size: 15px; font-weight: 700; line-height: 1.15; text-shadow: 0 1px 2px rgba(0, 0, 0, .30); }
-#round-label.long { font-size: 12.5px; letter-spacing: -.01em; white-space: nowrap; }
+/* "Connecting…" is 72px wide at 11px: no max-width (it would push the text right), so it sits centred
+   on the 88px face with ~8px clear of the ring each side. */
+#round-label.long { max-width: none; padding-inline: 2px; font-size: 11px; letter-spacing: -.02em; white-space: nowrap; }
 /* The label pops in when its words change (RoundAction.qml:170-175): scale .7 > 1 with the spring, opacity 0 > 1. */
 #round-label.pop-in { animation: label-pop var(--t-label-pop) var(--ease-out-back-12), label-fade var(--t-label-pop) var(--ease-linear); }
 @keyframes label-pop { from { transform: scale(.7); } to { transform: scale(1); } }

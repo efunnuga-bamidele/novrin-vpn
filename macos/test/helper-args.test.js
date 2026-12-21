@@ -94,7 +94,10 @@ test('privileged command, run with stand-ins under a test folder: installs when 
     const sources = Object.fromEntries(['novrin-vpn-helper', 'wg', 'wireguard-go'].map(n => [n, path.join(src, n)]));
     const run = () => {
       fs.rmSync(path.join(root, 'chown.log'), { force: true });
-      const r = spawnSync('/bin/sh', ['-c', h.privilegedCommand(sources, ['version'], support, `${stubs}:/usr/bin:/bin`)], { encoding: 'utf8', env: {} });
+      // A caller's PATH (the wrapper replaces it): the install works with or without env -i, so only the
+      // BASH_ENV check below depends on it.
+      const r = spawnSync('/bin/sh', ['-c', h.privilegedCommand(sources, ['version'], support, `${stubs}:/usr/bin:/bin`)],
+        { encoding: 'utf8', env: { PATH: `${stubs}:/usr/bin:/bin` } });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, '1\n', 'the installed helper ran');
       return fs.existsSync(path.join(root, 'chown.log')) ? fs.readFileSync(path.join(root, 'chown.log'), 'utf8') : '';

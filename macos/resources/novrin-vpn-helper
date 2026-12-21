@@ -114,6 +114,17 @@ is_endpoint() {  # IP:PORT, [IPv6]:PORT or NAME:PORT
     [[ "$1" == *:* && "${port}" =~ ^[1-9][0-9]{0,4}$ && "${port}" -le 65535 ]] || return 1
     if [[ "${host}" == \[*\] ]]; then is_v6 "${host:1:${#host}-2}"; else is_v4 "${host}" || [[ "${host}" =~ ${DNSNAME_RE} ]]; fi
 }
+is_server_ip() {  # ADDRESS: an IPv4/IPv6 address a server can have (not 0/8, loopback, multicast, broadcast, ::, ::1)
+    local first
+    if is_v4 "$1"; then
+        first="${1%%.*}"
+        [[ "${first}" -ne 0 && "${first}" -ne 127 && ( "${first}" -lt 224 || "${first}" -gt 239 ) && "$1" != 255.255.255.255 ]]
+    elif is_v6 "$1"; then
+        [[ ! "$1" =~ ^[0:]*$ && ! "$1" =~ ^[0:]*:0*1$ && ! "$1" =~ ^[Ff][Ff][0-9A-Fa-f]{2}: ]]
+    else
+        return 1
+    fi
+}
 is_file() {  # PATH: an absolute path without . or .., a regular file (not a link); a first look (see take_input)
     [[ "$1" =~ ${PATH_RE} && "$1" != *"/../"* && "$1" != *"/./"* && "$1" != *"/.." ]] || return 1
     [[ -f "$1" && ! -L "$1" ]]
@@ -208,11 +219,15 @@ dns_set() {  # IP...: on every network service; what each had is saved first, un
     done
 }
 dns_restore() {  # the saved DNS servers back; the saved copy is deleted only once every service took them
-    local svc cur ok=1
+    local svc cur all ok=1
     local -a servers
     [[ -f "${DNS_SAVED}" ]] || return 0
+    # A service that is gone (no longer listed, enabled or not) has nothing to put back: it counts as done.
+    # With no list at all (networksetup failed), every service is tried.
+    all="$(networksetup -listallnetworkservices 2>/dev/null | sed '1d; s/^\*//')"
     while IFS=$'\t' read -r svc cur; do
         [[ -n "${svc}" ]] || continue
+        if [[ -n "${all}" ]] && ! grep -qxF -- "${svc}" <<< "${all}"; then continue; fi
         read -r -a servers <<< "${cur:-Empty}"
         networksetup -setdnsservers "${svc}" "${servers[@]}" >/dev/null 2>&1 || { err "could not put back the DNS servers of ${svc}"; ok=""; }
     done < "${DNS_SAVED}"
@@ -252,10 +267,25 @@ pf_load() {  # load the anchor (macOS's own rules first, if pf has none) and ena
     fi
     pfctl -q -a "${OLD_ANCHOR}" -F all >/dev/null 2>&1
     pf_rules | pfctl -q -a "${ANCHOR}" -f - || { err "pf refused the kill switch rules"; return 1; }
+    { mkdir -p "${RUN}" && chmod 0755 "${RUN}"; } || return 1  # /var/run is emptied at boot (restore)
     if [[ ! -s "${RUN}/pf.token" ]]; then
         token="$(pfctl -E 2>&1 | sed -n 's/^Token : \([0-9][0-9]*\)$/\1/p' | head -n 1)"
         if [[ -n "${token}" ]]; then echo "${token}" > "${RUN}/pf.token"; else err "pf gave no enable token"; fi
     fi
+}
+pf_check() {  # pf is enabled and its main ruleset evaluates com.apple/*, so the anchor is in force
+    if ! pfctl -s info 2>/dev/null | grep -q '^Status: Enabled'; then
+        err "The kill switch couldn't be turned on: pf isn't enabled. Another app may be managing the firewall."
+        return 1
+    fi
+    if ! pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then
+        err "The kill switch couldn't be turned on: pf isn't using Apple's anchor. Another app may have replaced macOS's firewall rules."
+        return 1
+    fi
+}
+pf_on() {  # load, check, and only then record the kill switch as on: 1 not loaded, 2 not in force
+    pf_load || return 1
+    pf_check || return 2
     echo "state=loaded" | record killswitch
 }
 pf_reload_if_on() {  # after up/down: the tunnel's rule follows the tunnel
@@ -316,7 +346,7 @@ killswitch_on() {  # RULES UID
     { daemon_plist > "${DAEMON}.new" && chmod 0644 "${DAEMON}.new" && mv -f "${DAEMON}.new" "${DAEMON}"; } \
         || { err "could not install the boot job"; killswitch_off; return 1; }
     if [[ -z "${ROOT}" ]]; then chown root:wheel "${SUPPORT}/killswitch.pf" "${DAEMON}"; fi
-    pf_load || { killswitch_off; return 1; }
+    pf_on || { killswitch_off; return 1; }
 }
 killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
     local token rc=0
@@ -348,8 +378,12 @@ tunnel_down() {
         if is_v4 "${ep}"; then route -q -n delete -inet "${ep}" >/dev/null 2>&1
         elif is_v6 "${ep}"; then route -q -n delete -inet6 "${ep}" >/dev/null 2>&1; fi
     done < <(state_get hostroute)
+    # The stats loop stops by itself once the socket is gone; it is signalled only while that pid is
+    # still this helper's (a pid can be reused by anything).
     pid="$(state_get pid stats.pid | head -n 1)"
-    if [[ "${pid}" =~ ^[0-9]+$ ]]; then kill "${pid}" >/dev/null 2>&1; fi
+    if [[ "${pid}" =~ ^[0-9]+$ ]] && ps -o command= -p "${pid}" 2>/dev/null | grep -q 'novrin-vpn-helper'; then
+        kill "${pid}" >/dev/null 2>&1
+    fi
     # wireguard-go stops when its socket goes; the utun and every route through it go with it.
     if [[ "${iface}" =~ ${IFACE_RE} ]]; then remove_in "${WG_RUN}" "${iface}.sock" "${iface}.name"; fi
     remove_in "${RUN}" state stats stats.pid tun.name
@@ -371,7 +405,7 @@ resolve_name() {  # NAME: its first IPv4 (else IPv6) address, asked by dig as ro
     local type ip
     for type in A AAAA; do
         while IFS= read -r ip; do
-            if is_v4 "${ip}" || is_v6 "${ip}"; then echo "${ip}"; return 0; fi
+            if is_server_ip "${ip}"; then echo "${ip}"; return 0; fi
         done < <(HOME=/var/empty dig +short +time=2 +tries=2 "$1" "${type}" 2>/dev/null)  # no ~/.digrc
     done
     return 1
@@ -407,6 +441,12 @@ tunnel_up() {
         shift 2
     done
     [[ -n "${profile}" && -n "${server}" && -n "${conf}" && -n "${uid}" && ${#addrs[@]} -gt 0 && ${#routes[@]} -gt 0 && ${#endpoints[@]} -gt 0 ]] || usage
+    for e in "${endpoints[@]}"; do  # an address given as is must be one a server can have; checked before anything changes
+        host="${e%:*}"; host="${host#[}"; host="${host%]}"
+        if is_v4 "${host}" || is_v6 "${host}"; then
+            is_server_ip "${host}" || { err "the server's address ${host} is not one a server can have"; exit 1; }
+        fi
+    done
     need_root
     resolve_leftover
     [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing next to the helper"; exit 1; }
@@ -481,6 +521,7 @@ case "${1:-}" in
         [[ -f "${SUPPORT}/killswitch.pf" ]] || exit 0
         resolve_leftover
         remove_in "${RUN}" pf.token  # a token from before the restart means nothing now
-        pf_load ;;
+        pf_on
+        case $? in 0) ;; 2) killswitch_off; exit 1 ;; *) exit 1 ;; esac ;;  # not in force: turned off, not left half on
     *) usage ;;
 esac

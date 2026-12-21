@@ -38,8 +38,10 @@ esac`);
   -listallnetworkservices) printf 'An asterisk (*) denotes that a network service is disabled.\\nWi-Fi\\n*Old VPN\\nUSB LAN\\n' ;;
   -getdnsservers) if [[ "$2" == Wi-Fi ]]; then echo "There aren't any DNS Servers set on Wi-Fi."; else printf '1.1.1.1\\n8.8.8.8\\n'; fi ;;
 esac`);
+  // pfctl: pf-disabled (pf never enables) and no-apple-anchor (another firewall replaced pf.conf) are knobs.
   stub(stubs, 'pfctl', `case "$*" in
-  "-s rules") echo 'anchor "com.apple/*" all' ;;
+  "-s rules") [[ -e "${root}/no-apple-anchor" ]] || echo 'anchor "com.apple/*" all' ;;
+  "-s info") if [[ -e "${root}/pf-disabled" ]]; then echo "Status: Disabled for 0 days 00:00:01"; else echo "Status: Enabled for 0 days 00:00:01           Debug: Urgent"; fi ;;
   -E) echo "No ALTQ support in kernel"; echo "Token : 12345" ;;
   *"/resolve -f -") cat > "${root}/pf.resolve" ;;
   *"/resolve -F rules") if [[ -e "${root}/pf.resolve" && -s "${root}/flush-fails" ]]; then n="$(cat "${root}/flush-fails")"; echo $((n - 1)) > "${root}/flush-fails"; [[ "$n" -gt 0 ]] && exit 1; fi
@@ -52,10 +54,12 @@ esac`);
 printf 'DNS configuration\\n\\nresolver #1\\n  search domain[0] : lan\\n  nameserver[0] : 192.168.1.1\\n  nameserver[1] : fe80::1%%en0\\n'
 printf '  nameserver[2] : 2001:db8::53\\n  nameserver[3] : 1.2.3.4;id\\n\\nresolver #2\\n  domain   : local\\n  options  : mdns\\n\\n'
 printf 'DNS configuration (for scoped queries)\\n\\nresolver #1\\n  nameserver[0] : 192.168.1.1\\n'`);
-  // dig: notes the pf rules loaded while it runs; home.duckdns.org is 203.0.113.7 unless dig-fail.
+  // dig: notes the pf rules loaded while it runs; home.duckdns.org is 203.0.113.7 unless dig-fail, or the
+  // lines of dig-answers (A only) when that file is there.
   stub(stubs, 'dig', `cp "${root}/pf.loaded" "${root}/pf.at-dig" 2>/dev/null; cp "${root}/pf.resolve" "${root}/pf.resolve-at-dig" 2>/dev/null
 echo "$HOME" > "${root}/dig.home"
 [[ -e "${root}/dig-fail" ]] && exit 0
+if [[ -e "${root}/dig-answers" ]]; then [[ "$5" == A ]] && cat "${root}/dig-answers"; exit 0; fi
 [[ "$4 $5" == "home.duckdns.org A" ]] && printf 'home.duckdns.org.\\n203.0.113.7\\n'`);
   const conf = path.join(root, 'tunnel.conf');
   fs.writeFileSync(conf, `[Interface]\nPrivateKey = ${PRIV}\n\n[Peer]\nPublicKey = ${PUB}\nEndpoint = home.duckdns.org:51820\n`, { mode: 0o600 });
@@ -120,14 +124,17 @@ test('down: DNS, server route and tunnel back as they were', () => {
 });
 
 // networksetup that keeps each service's DNS servers (in dns/<service>), as macOS does across a restart.
+// The services are the lines of services when that file is there; setting a service not listed fails.
 function statefulDns(t) {
   fs.writeFileSync(path.join(t.root, 'stubs', 'networksetup'), `#!/bin/bash
 echo "networksetup $*" >> "${t.root}/calls.log"
 f="${t.root}/dns/$2"
+list() { if [[ -f "${t.root}/services" ]]; then cat "${t.root}/services"; else printf 'Wi-Fi\\n*Old VPN\\nUSB LAN\\n'; fi; }
 case "$1" in
-  -listallnetworkservices) printf 'An asterisk (*) denotes that a network service is disabled.\\nWi-Fi\\n*Old VPN\\nUSB LAN\\n' ;;
+  -listallnetworkservices) echo 'An asterisk (*) denotes that a network service is disabled.'; list ;;
   -getdnsservers) if [[ -f "$f" ]]; then cat "$f"; elif [[ "$2" == Wi-Fi ]]; then echo "There aren't any DNS Servers set on Wi-Fi."; else printf '1.1.1.1\\n8.8.8.8\\n'; fi ;;
-  -setdnsservers) [[ -e "${t.root}/dns-fail" && "$2" == "USB LAN" ]] && exit 1; mkdir -p "${t.root}/dns"; shift 2; if [[ "$1" == Empty ]]; then echo "There aren't any DNS Servers set." > "$f"; else printf '%s\\n' "$@" > "$f"; fi ;;
+  -setdnsservers) list | sed 's/^\\*//' | grep -qxF -- "$2" || { echo "** Error: The parameters were not valid."; exit 4; }
+    [[ -e "${t.root}/dns-fail" && "$2" == "USB LAN" ]] && exit 1; mkdir -p "${t.root}/dns"; shift 2; if [[ "$1" == Empty ]]; then echo "There aren't any DNS Servers set." > "$f"; else printf '%s\\n' "$@" > "$f"; fi ;;
 esac
 exit 0
 `, { mode: 0o755 });
@@ -513,5 +520,121 @@ test("root's DNS rule names the Mac's resolvers, else any address", () => {
   fs.writeFileSync(path.join(t.root, 'no-resolvers'), '');
   assert.equal(t.run(upArgs(t.conf)).status, 0);
   assert.equal(t.read('pf.resolve-at-dig'), `${pf.RESOLVE_RULE}\n`);
+  t.done();
+});
+
+// --- Kill switch after a restart and in force; DNS of a service that is gone; stats pid; server addresses ---
+const killswitchOn = t => {
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  return t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
+};
+
+test('restore after a restart (/var/run emptied): the enable token is kept, and kill switch off releases it', () => {
+  const t = setup();
+  assert.equal(killswitchOn(t).status, 0);
+  fs.rmSync(path.join(t.root, 'var/run'), { recursive: true, force: true });  // macOS empties /var/run at boot
+  let r = t.run(['restore']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(t.read('var/run/novrin-vpn/pf.token'), '12345\n');
+  assert.equal(fs.statSync(path.join(t.root, 'var/run/novrin-vpn')).mode & 0o777, 0o755);
+  assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=loaded\n');
+  fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+  r = t.run(['killswitch-off']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(t.calls().includes('pfctl -q -X 12345'), 'pf goes back to how it was');
+  t.done();
+});
+
+test('a kill switch pf does not enforce (pf disabled, or no com.apple anchor): turned off, never recorded as on', () => {
+  for (const knob of ['pf-disabled', 'no-apple-anchor']) {
+    for (const action of ['killswitch-on', 'restore']) {
+      const t = setup();
+      if (action === 'restore') assert.equal(killswitchOn(t).status, 0);
+      fs.writeFileSync(path.join(t.root, knob), '');
+      fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+      const r = action === 'restore' ? t.run(['restore']) : killswitchOn(t);
+      const what = `${knob} ${action}`;
+      assert.equal(r.status, 1, `${what}: ${r.stderr}`);
+      assert.match(r.stderr, knob === 'pf-disabled' ? /The kill switch couldn't be turned on: pf isn't enabled/
+        : /The kill switch couldn't be turned on: pf isn't using Apple's anchor/, what);
+      assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=off\n', what);
+      const c = t.calls();
+      assert.ok(c.includes('pfctl -q -a com.apple/100.org.novrin.vpn -F all'), `${what}: the rules are flushed`);
+      assert.ok(c.includes('pfctl -q -X 12345'), `${what}: the enable token is released`);
+      for (const gone of ['Library/LaunchDaemons/org.novrin.vpn.killswitch.plist', 'Library/Application Support/Novrin VPN/killswitch.pf']) {
+        assert.ok(!t.exists(gone), `${what}: ${gone}`);
+      }
+      t.done();
+    }
+  }
+});
+
+test('DNS of a service that is gone: skipped, the others put back, and the saved copy deleted', () => {
+  const t = setup();
+  statefulDns(t);
+  assert.equal(t.run(upArgs(t.conf)).status, 0);
+  fs.writeFileSync(path.join(t.root, 'services'), 'Wi-Fi\n*Old VPN\n');  // USB LAN was unplugged and removed
+  fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+  const r = t.run(['down']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(t.read('dns/Wi-Fi'), "There aren't any DNS Servers set.\n");
+  assert.ok(!t.calls().some(l => l.startsWith('networksetup -setdnsservers USB LAN')), 'the gone service is not asked');
+  assert.ok(!t.exists('Library/Application Support/Novrin VPN/dns.saved'));
+  t.done();
+});
+
+test("down signals the stats pid only while it is the helper's: a reused pid is left alone", async () => {
+  const t = setup();
+  for (const [argv0, mine] of [['some-other-app', false], ['novrin-vpn-helper', true]]) {
+    assert.equal(t.run(upArgs(t.conf)).status, 0);
+    const child = spawn('/bin/bash', ['-c', 'sleep 30; :', argv0], { stdio: 'ignore', detached: true });  // its own group: its sleep goes too
+    const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve(signal)));
+    fs.writeFileSync(path.join(t.root, 'var/run/novrin-vpn/stats.pid'), `pid=${child.pid}\n`);
+    const r = t.run(['down']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!t.exists('var/run/novrin-vpn/stats.pid'), `${argv0}: the record is removed`);
+    // A zombie still answers kill -0 until node reaps it: the exit event is what tells.
+    const signal = await Promise.race([exited, new Promise(res => setTimeout(() => res('still running'), 1000))]);
+    assert.equal(signal, mine ? 'SIGTERM' : 'still running', argv0);
+    if (!mine) { child.kill(); await exited; }
+    try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+  }
+  t.done();
+});
+
+test('server addresses that are no server (loopback, multicast, 0/8, broadcast, ::, ::1, ff00::/8) are never used', () => {
+  const t = setup();
+  fs.writeFileSync(path.join(t.root, 'dig-answers'), '127.0.0.1\n224.0.0.251\n203.0.113.9\n');
+  let r = t.run(upArgs(t.conf));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(t.read('var/run/novrin-vpn/state'), /\nendpoint=203\.0\.113\.9:51820\n/);
+  assert.equal(t.run(['down']).status, 0);
+  fs.writeFileSync(path.join(t.root, 'dig-answers'), '127.0.0.1\n239.255.255.250\n0.1.2.3\n255.255.255.255\n');
+  fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+  r = t.run(upArgs(t.conf));
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /server's address could not be found/);
+  assert.ok(!t.calls().some(l => l.startsWith('wireguard-go')) && !t.exists('var/run/novrin-vpn/state'), 'nothing starts');
+  fs.rmSync(path.join(t.root, 'dig-answers'));
+  assert.equal(t.run(upArgs(t.conf)).status, 0);  // a tunnel that is up stays up: the check is before anything changes
+  for (const literal of ['127.0.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255', '[::]', '[::1]', '[0:0:0:0:0:0:0:1]', '[ff02::1]']) {
+    const args = upArgs(t.conf);
+    args[args.length - 1] = `${literal}:51820`;
+    fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+    r = t.run(args);
+    assert.equal(r.status, 1, `${literal}: ${r.stderr}`);
+    assert.match(r.stderr, /is not one a server can have/, literal);
+    assert.ok(!t.calls().some(l => /^(dig|wireguard-go|route|networksetup) /.test(l)), `${literal}: nothing runs`);
+    assert.ok(t.exists('var/run/novrin-vpn/state'), `${literal}: the tunnel is left up`);
+  }
+  assert.equal(t.run(['down']).status, 0);
+  for (const literal of ['203.0.113.9', '[2001:db8::1]', '[fe80::1]']) {  // an ordinary address is still taken
+    const args = upArgs(t.conf);
+    args[args.length - 1] = `${literal}:51820`;
+    r = t.run(args);
+    assert.equal(r.status, 0, `${literal}: ${r.stderr}`);
+    assert.equal(t.run(['down']).status, 0);
+  }
   t.done();
 });
