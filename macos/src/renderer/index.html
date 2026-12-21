@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>Novrin VPN</title>
+  <style>body { font: 13px -apple-system, sans-serif; margin: 12px; } li { margin: 4px 0; } #drop.over { outline: 2px dashed #888; }</style>
+</head>
+<body>
+  <!-- A placeholder page: the real interface replaces it. -->
+  <div id="drop">
+    <h3>Novrin VPN</h3>
+    <p id="status">…</p>
+    <p id="detail"></p>
+    <p id="message"></p>
+    <p>
+      <button id="connect">Connect</button>
+      <button id="disconnect">Disconnect</button>
+      <label><input type="checkbox" id="killswitch"> Kill switch</label>
+    </p>
+    <ul id="profiles"></ul>
+    <p><button id="import">Import profile…</button> or drop a .conf file here</p>
+    <p><label><input type="checkbox" id="reconnectLast"> Reconnect to my last profile</label></p>
+    <p><label><input type="checkbox" id="openAtLogin"> Open at login</label></p>
+    <p><button id="open">Open window</button> <button id="quit">Quit</button></p>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
