@@ -121,6 +121,9 @@ fi
 %{plasmoiddir}/metadata.json
 
 %changelog
+* Mon Dec 21 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.1.0-1
+- Novrin VPN for Mac (Apple Silicon), with the kill switch
+
 * Wed Dec 16 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.0.1-1
 - Add a device: plain words when the device file cannot be saved in your home folder
 

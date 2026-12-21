@@ -1,0 +1,66 @@
+{
+  "name": "novrin-vpn-mac",
+  "productName": "Novrin VPN",
+  "version": "2.1.0",
+  "description": "Connect your Mac to your own Novrin VPN server",
+  "author": "BJTM Technologies",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "prepare:mac": "bash scripts/prepare-mac.sh",
+    "dist:mac": "bash scripts/prepare-mac.sh && electron-builder --mac dmg --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "org.novrin.vpn.mac",
+    "productName": "Novrin VPN",
+    "files": [
+      "src/**",
+      "assets/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "extraResources": [
+      {
+        "from": "vendor/arm64",
+        "to": "bin"
+      },
+      {
+        "from": "resources/novrin-vpn-helper",
+        "to": "novrin-vpn-helper"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "LSUIElement": true
+      }
+    },
+    "dmg": {
+      "artifactName": "novrin-vpn-${version}-${arch}.dmg"
+    }
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "electron-winstaller": false
+  }
+}
