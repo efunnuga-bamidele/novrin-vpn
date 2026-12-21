@@ -80,6 +80,9 @@ test('up: wireguard-go on a utun, setconf, addresses, routes, server route, DNS,
   assert.equal(t.read('var/run/novrin-vpn/stats'), 'handshake=1700000000\nrx=100\ntx=200\n');
   assert.equal(t.read('setconf.seen'), t.read('tunnel.conf').replace('Endpoint = home.duckdns.org:51820', 'Endpoint = 203.0.113.7:51820'),
     'wg setconf got the file the app wrote, with the server name resolved by the helper');
+  const setconf = c.find(l => l.startsWith('wg setconf utun9 '));
+  assert.ok(setconf.startsWith(`wg setconf utun9 ${t.root}/var/run/novrin-vpn/.in.`), `setconf reads a root-only copy: ${setconf}`);
+  assert.deepEqual(fs.readdirSync(path.join(t.root, 'var/run/novrin-vpn')).filter(f => f.startsWith('.in.')), [], 'the copies are deleted');
   assert.equal(fs.statSync(path.join(t.root, 'var/run/novrin-vpn/state')).mode & 0o777, 0o644);
   assert.ok(!c.some(l => l.startsWith('pfctl')), 'no pf change while the kill switch is off');
   t.done();
@@ -166,6 +169,40 @@ test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunne
   assert.ok(t.calls().indexOf(`pfctl -q -a com.apple/org.novrin.vpn -f -`) < t.calls().findIndex(l => l.startsWith('wg setconf')));
   assert.equal(t.run(['down']).status, 0);
   assert.ok(!t.read('pf.loaded').includes('utun9'));
+  t.done();
+});
+
+test("a file another user (or root) owns is refused: the helper reads only the app's user's files", () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  const other = String(process.getuid() + 1);
+  for (const args of [['killswitch-on', '--rules', rules, '--uid', other], upArgs(t.conf, other), upArgs('/etc/hosts')]) {
+    const r = t.run(args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`);
+    assert.match(r.stderr, /not valid/);
+  }
+  assert.ok(!t.calls().some(l => /^(pfctl|wireguard-go|wg) /.test(l)), 'nothing ran');
+  assert.ok(!t.exists('Library/Application Support/Novrin VPN/killswitch.pf') && !t.exists('setconf.seen'));
+  t.done();
+});
+
+test('the rules are read once: a link swapped in after the check never reaches pf', () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  fs.writeFileSync(path.join(t.root, 'secret.pf'), 'pass out all\n# secret\n');
+  // mkdir: the first command the helper runs once it has looked at the rules; it swaps in a link.
+  fs.writeFileSync(path.join(t.root, 'stubs', 'mkdir'), `#!/bin/bash
+if [[ ! -e "${t.root}/swapped" ]]; then : > "${t.root}/swapped"; /bin/mv "${rules}" "${rules}.orig"; /bin/ln -s "${t.root}/secret.pf" "${rules}"; fi
+exec /bin/mkdir "$@"
+`, { mode: 0o755 });
+  const r = t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(t.exists('swapped') && fs.lstatSync(rules).isSymbolicLink(), 'the link was swapped in while the helper ran');
+  assert.equal(t.read('pf.loaded'), pf.rules(), 'pf got the copy taken from the file first opened');
+  assert.equal(t.read('Library/Application Support/Novrin VPN/killswitch.pf'), pf.rules());
+  assert.deepEqual(fs.readdirSync(path.join(t.root, 'var/run/novrin-vpn')).filter(f => f.startsWith('.in.')), [], 'the copy is deleted');
   t.done();
 });
 

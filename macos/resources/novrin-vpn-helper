@@ -92,10 +92,9 @@ is_endpoint() {  # IP:PORT, [IPv6]:PORT or NAME:PORT
     [[ "$1" == *:* && "${port}" =~ ^[1-9][0-9]{0,4}$ && "${port}" -le 65535 ]] || return 1
     if [[ "${host}" == \[*\] ]]; then is_v6 "${host:1:${#host}-2}"; else is_v4 "${host}" || [[ "${host}" =~ ${DNSNAME_RE} ]]; fi
 }
-is_file() {  # PATH: an absolute path without . or .., a regular file (not a link), at most 64 KiB
+is_file() {  # PATH: an absolute path without . or .., a regular file (not a link); a first look (see take_input)
     [[ "$1" =~ ${PATH_RE} && "$1" != *"/../"* && "$1" != *"/./"* && "$1" != *"/.." ]] || return 1
-    [[ -f "$1" && ! -L "$1" ]] || return 1
-    [[ "$(wc -c < "$1" | tr -d ' ')" -le 65536 ]]
+    [[ -f "$1" && ! -L "$1" ]]
 }
 need_root() {
     if [[ "${EUID}" -ne 0 && -z "${ROOT}" ]]; then err "this runs as root (the app asks for your password)"; exit 1; fi
@@ -111,6 +110,46 @@ record() {  # NAME, then KEY=VALUE lines on stdin: written whole, readable by al
 state_get() {  # KEY [NAME]: every value of KEY in that record (state by default), one per line
     [[ -f "${RUN}/${2:-state}" ]] || return 0
     sed -n "s/^$1=//p" "${RUN}/${2:-state}"
+}
+
+# --- The app's files --------------------------------------------------------------------------
+# The rules and the tunnel file are in a folder the app's user can write, so each is read once: the
+# path must be a regular file (not a link); it is opened once; the open file must be that same file
+# (inode; /dev/fd reports another device), a regular file owned by UID (never root), at most 64 KiB;
+# and a root-only copy is made from it in RUN. Only the copy is used after that. Every copy is
+# deleted when the helper exits, however it exits.
+TEMPS=()
+TMP=""
+new_temp() {  # sets TMP: a new file in RUN only root can read (0600)
+    TMP=""
+    { mkdir -p "${RUN}" && chmod 0755 "${RUN}"; } || return 1
+    TMP="$(mktemp "${RUN}/.in.XXXXXX")" || { TMP=""; return 1; }
+    TEMPS+=("${TMP}")
+}
+remove_temps() {
+    local f
+    for f in ${TEMPS[@]+"${TEMPS[@]}"}; do remove_in "${RUN}" "${f##*/}"; done
+}
+trap remove_temps EXIT
+copy_fd9() {  # INODE UID: the file open on fd 9, checked, copied to TMP
+    local st ino owner rest
+    st="$(/usr/bin/stat -L -f '%i %u %HT %z' /dev/fd/9 2>/dev/null)" || return 1
+    read -r ino owner rest <<< "${st}"
+    [[ "${ino}" == "$1" && "${owner}" == "$2" && "${owner}" != 0 && "${rest% *}" == "Regular File" ]] || return 1
+    [[ "${rest##* }" =~ ^[0-9]+$ && "${rest##* }" -le 65536 ]] || return 1
+    { new_temp && head -c 65537 <&9 > "${TMP}"; } || return 1
+    [[ "$(wc -c < "${TMP}" | tr -d ' ')" -le 65536 ]]  # it may have grown since
+}
+take_input() {  # PATH UID: sets TMP to the root-only copy
+    local st rc=0
+    TMP=""
+    is_file "$1" || return 1
+    st="$(/usr/bin/stat -f '%i %HT' "$1" 2>/dev/null)" || return 1  # the path itself (lstat)
+    [[ "${st}" =~ ^[0-9]+\ Regular\ File$ ]] || return 1
+    exec 9<"$1" || return 1
+    copy_fd9 "${st%% *}" "$2" || rc=1
+    exec 9<&-
+    return "${rc}"
 }
 
 # --- DNS --------------------------------------------------------------------------------------
@@ -201,18 +240,22 @@ daemon_plist() {
 </plist>
 PLIST
 }
-killswitch_on() {  # RULES
-    { is_file "$1" && rules_ok "$1"; } || { err "the kill switch rules are not valid"; return 1; }
+killswitch_on() {  # RULES UID
+    local rules
+    { take_input "$1" "$2" && rules="${TMP}" && rules_ok "${rules}"; } || { err "the kill switch rules are not valid"; return 1; }
     mkdir -p "${SUPPORT}" "${DAEMON_DIR}" "${RUN}" || return 1
-    { cp "$1" "${SUPPORT}/killswitch.pf.new" && chmod 0644 "${SUPPORT}/killswitch.pf.new" \
-        && mv -f "${SUPPORT}/killswitch.pf.new" "${SUPPORT}/killswitch.pf"; } || { err "could not save the rules"; return 1; }
+    { cp "${rules}" "${SUPPORT}/killswitch.pf.new" && chmod 0644 "${SUPPORT}/killswitch.pf.new" \
+        && mv -f "${SUPPORT}/killswitch.pf.new" "${SUPPORT}/killswitch.pf"; } \
+        || { err "could not save the rules"; remove_in "${SUPPORT}" killswitch.pf.new; return 1; }
+    # From here, rules that did not load are never left to load at the next restart: a failure undoes
+    # everything "on" did.
     # The boot job runs a root-owned copy, never the one inside the app (which the user can change).
     { cp "$0" "${SUPPORT}/novrin-vpn-helper.new" && chmod 0755 "${SUPPORT}/novrin-vpn-helper.new" \
-        && mv -f "${SUPPORT}/novrin-vpn-helper.new" "${SUPPORT}/novrin-vpn-helper"; } || { err "could not install the boot copy"; return 1; }
+        && mv -f "${SUPPORT}/novrin-vpn-helper.new" "${SUPPORT}/novrin-vpn-helper"; } \
+        || { err "could not install the boot copy"; killswitch_off; return 1; }
     { daemon_plist > "${DAEMON}.new" && chmod 0644 "${DAEMON}.new" && mv -f "${DAEMON}.new" "${DAEMON}"; } \
-        || { err "could not install the boot job"; return 1; }
+        || { err "could not install the boot job"; killswitch_off; return 1; }
     if [[ -z "${ROOT}" ]]; then chown root:wheel "${SUPPORT}/killswitch.pf" "${SUPPORT}/novrin-vpn-helper" "${DAEMON}"; fi
-    # Rules pf refused are not left to load at the next restart: everything "on" did is undone.
     pf_load || { killswitch_off; return 1; }
 }
 killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
@@ -290,6 +333,8 @@ tunnel_up() {
     [[ -n "${profile}" && -n "${server}" && -n "${conf}" && -n "${uid}" && ${#addrs[@]} -gt 0 && ${#routes[@]} -gt 0 && ${#endpoints[@]} -gt 0 ]] || usage
     need_root
     [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing from the app"; exit 1; }
+    take_input "${conf}" "${uid}" || { err "the tunnel file is not valid"; exit 1; }
+    conf="${TMP}"  # the root-only copy, from here on
     if [[ -f "${RUN}/state" ]]; then tunnel_down; fi  # one tunnel at a time
     # Server names become addresses here; with the kill switch on, root's DNS is let out meanwhile.
     for e in "${endpoints[@]}"; do host="${e%:*}"; [[ "${host}" == \[*\] ]] || is_v4 "${host}" || names=1; done
@@ -312,7 +357,8 @@ tunnel_up() {
     { echo "iface=${iface}"; echo "profile=${profile}"; echo "server=${server}"; echo "since=$(date +%s)"
       for e in "${resolved[@]}"; do echo "endpoint=${e}"; done; } | record state || exit 1
     pf_reload_if_on  # the kill switch lets the servers and the tunnel through before the handshake
-    out="$("${BIN}/wg" setconf "${iface}" <(with_addresses "${conf}" "${pairs}") 2>&1)" || fail "WireGuard refused the profile: $(redact <<< "${out}")"
+    { new_temp && with_addresses "${conf}" "${pairs}" > "${TMP}"; } || fail "could not write the tunnel file"
+    out="$("${BIN}/wg" setconf "${iface}" "${TMP}" 2>&1)" || fail "WireGuard refused the profile: $(redact <<< "${out}")"
     for a in "${addrs[@]}"; do
         if is_v4 "${a%/*}"; then ifconfig "${iface}" inet "${a}" "${a%/*}" alias || fail "could not set the address ${a}"
         else ifconfig "${iface}" inet6 "${a}" alias || fail "could not set the address ${a}"; fi
