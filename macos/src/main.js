@@ -55,10 +55,7 @@ function schedule(state) {
 }
 
 // --- The helper, as root, after the password prompt -------------------------------------------
-function admin(args) {
-  return new Promise((resolve, reject) => execFile('/usr/bin/osascript', ['-e', helper.osascript(HELPER_SOURCES, args)], { maxBuffer: 1 << 20 },
-    (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr: `${stderr || ''}` })) : resolve(stdout))));
-}
+const admin = args => helper.runAdmin(execFile, HELPER_SOURCES, args);  // osascript with a minimal environment
 // A private file for the helper to read (mode 0600 in the app's data folder), always removed after.
 async function withPrivateFile(name, text, fn) {
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });

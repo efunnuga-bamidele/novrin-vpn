@@ -27,6 +27,9 @@
 # Exit status: 0 done, 1 failed or refused, 2 usage.
 set -u
 umask 022
+# A write to a reader that is gone (the app or osascript quit) fails instead of killing the helper
+# halfway through: a failed or interrupted up always gets to take the tunnel down.
+trap '' PIPE
 HELPER_VERSION=1
 
 # Tests point every path into a temporary folder and use stand-ins on PATH; a root run never does.
@@ -54,10 +57,14 @@ ANCHOR=com.apple/100.org.novrin.vpn
 OLD_ANCHOR=com.apple/org.novrin.vpn
 SESSION_MARK='# session rules (the tunnel), added by the helper'
 # The kill switch blocks DNS outside the tunnel. Only while this helper looks up a server name is
-# root's own DNS let out (dig runs as root; macOS's resolver for apps, mDNSResponder, does not).
-RESOLVE_RULE='pass out quick proto { udp tcp } from any to any port 53 user root'
+# root's own DNS let out (dig runs as root; macOS's resolver for apps, mDNSResponder, does not), to
+# the Mac's resolvers only, by a rule in its own sub-anchor: every action flushes it first, so one a
+# killed helper left is gone at the next run.
+RESOLVE_ANCHOR="${ANCHOR}/resolve"
 RESOLVING=""
 TUN_IFACE=""  # the utun this run started, for tunnel_down before (or without) the state record
+UP_PENDING=""  # set from wireguard-go's start until up is done: an exit meanwhile takes the tunnel down
+UP_BEFORE=""   # the utun sockets there before wireguard-go started
 
 NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'
 HOST_RE='^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9][0-9]{0,4}$'
@@ -145,8 +152,16 @@ remove_temps() {
     local f
     for f in ${TEMPS[@]+"${TEMPS[@]}"}; do remove_in "${RUN}" "${f##*/}"; done
 }
-on_exit() {  # however the helper ends: root's DNS shut again if it was let out, the copies deleted
-    if [[ -n "${RESOLVING}" ]]; then RESOLVING=""; pf_reload_if_on; fi
+on_exit() {  # however the helper ends: a half-made tunnel taken down, root's DNS shut again, the copies deleted
+    if [[ -n "${UP_PENDING}" ]]; then
+        if [[ -z "${TUN_IFACE}" ]]; then
+            TUN_IFACE="$(cat "${RUN}/tun.name" 2>/dev/null)"
+            [[ "${TUN_IFACE}" =~ ${IFACE_RE} ]] || TUN_IFACE="$(new_tun "${UP_BEFORE}")"
+        fi
+        tunnel_down
+        UP_PENDING=""
+    fi
+    if [[ -n "${RESOLVING}" ]]; then resolve_close || err "root's DNS could not be shut again"; fi
     remove_temps
 }
 trap on_exit EXIT
@@ -213,7 +228,7 @@ rules_ok() {  # FILE: only comments, blank lines and pass/block rules of plain c
 }
 session_rules() {  # pf.js sessionRules: root's DNS while resolving; each server and the tunnel while up
     local ep ip iface
-    if [[ -n "${RESOLVING}" ]]; then echo "${RESOLVE_RULE}"; fi
+    if [[ -n "${RESOLVING}" ]]; then echo 'anchor "resolve"'; fi  # RESOLVE_ANCHOR, relative to ANCHOR
     while IFS= read -r ep; do
         ip="${ep%:*}"; ip="${ip#[}"; ip="${ip%]}"
         if is_v4 "${ip}"; then echo "pass out quick inet proto udp from any to ${ip} port ${ep##*:}"
@@ -246,6 +261,29 @@ pf_load() {  # load the anchor (macOS's own rules first, if pf has none) and ena
 pf_reload_if_on() {  # after up/down: the tunnel's rule follows the tunnel
     [[ -f "${SUPPORT}/killswitch.pf" ]] || return 0
     pf_rules | pfctl -q -a "${ANCHOR}" -f - || err "pf refused the kill switch rules"
+}
+resolve_rule() {  # root's DNS out to the Mac's resolvers now (scutil --dns), else to any address
+    local ip to=""
+    while IFS= read -r ip; do
+        if is_v4 "${ip}" || is_v6 "${ip}"; then [[ " ${to} " == *" ${ip} "* ]] || to="${to} ${ip}"; fi
+    done < <(scutil --dns 2>/dev/null | sed -n 's/^[[:space:]]*nameserver\[[0-9]*\][[:space:]]*:[[:space:]]*//p')
+    if [[ -n "${to}" ]]; then echo "pass out quick proto { udp tcp } from any to {${to} } port 53 user root"
+    else echo 'pass out quick proto { udp tcp } from any to any port 53 user root'; fi
+}
+resolve_open() {  # the rule in RESOLVE_ANCHOR, then ANCHOR with the rule that calls it
+    RESOLVING=1
+    resolve_rule | pfctl -q -a "${RESOLVE_ANCHOR}" -f - || err "pf refused root's DNS rule"
+    pf_reload_if_on
+}
+resolve_flush() { pfctl -q -a "${RESOLVE_ANCHOR}" -F rules >/dev/null 2>&1; }
+resolve_close() {  # RESOLVING stays set until pf has dropped the rule (tried twice)
+    resolve_flush || resolve_flush || return 1
+    RESOLVING=""
+    pf_reload_if_on
+}
+resolve_leftover() {  # first in every action while the kill switch is on: a rule a killed helper left goes
+    [[ -f "${SUPPORT}/killswitch.pf" ]] || return 0
+    resolve_flush || err "could not remove root's DNS rule"
 }
 daemon_plist() {
     cat <<PLIST
@@ -284,6 +322,7 @@ killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
     local token rc=0
     remove_in "${DAEMON_DIR}" "${LABEL}.plist" || rc=1
     launchctl bootout "system/${LABEL}" >/dev/null 2>&1
+    resolve_flush
     pfctl -q -a "${ANCHOR}" -F all >/dev/null 2>&1 || { err "could not remove the kill switch rules"; rc=1; }
     pfctl -q -a "${OLD_ANCHOR}" -F all >/dev/null 2>&1
     token="$(cat "${RUN}/pf.token" 2>/dev/null)"
@@ -333,7 +372,7 @@ resolve_name() {  # NAME: its first IPv4 (else IPv6) address, asked by dig as ro
     for type in A AAAA; do
         while IFS= read -r ip; do
             if is_v4 "${ip}" || is_v6 "${ip}"; then echo "${ip}"; return 0; fi
-        done < <(dig +short +time=2 +tries=2 "$1" "${type}" 2>/dev/null)
+        done < <(HOME=/var/empty dig +short +time=2 +tries=2 "$1" "${type}" 2>/dev/null)  # no ~/.digrc
     done
     return 1
 }
@@ -347,9 +386,9 @@ stats_once() {  # IFACE: the handshake time and bytes, never a key
     read -r rx tx < <("${BIN}/wg" show "$1" transfer 2>/dev/null | awk '{ r += $2; t += $3 } END { print r + 0, t + 0 }')
     printf 'handshake=%s\nrx=%s\ntx=%s\n' "${hs}" "${rx:-0}" "${tx:-0}" | record stats
 }
-fail() { err "$1"; tunnel_down; exit 1; }
+fail() { tunnel_down; UP_PENDING=""; err "$1"; exit 1; }  # down first: the message may never be read
 tunnel_up() {
-    local profile="" server="" conf="" uid="" mtu=1420 iface gw4 gw6 a r e ip out host names=0 pairs="" before
+    local profile="" server="" conf="" uid="" mtu=1420 iface gw4 gw6 a r e ip out host names=0 pairs=""
     local -a addrs=() dns=() routes=() endpoints=() resolved=()
     while [[ $# -gt 0 ]]; do
         [[ $# -ge 2 ]] || usage
@@ -369,6 +408,7 @@ tunnel_up() {
     done
     [[ -n "${profile}" && -n "${server}" && -n "${conf}" && -n "${uid}" && ${#addrs[@]} -gt 0 && ${#routes[@]} -gt 0 && ${#endpoints[@]} -gt 0 ]] || usage
     need_root
+    resolve_leftover
     [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing next to the helper"; exit 1; }
     take_input "${conf}" "${uid}" || { err "the tunnel file is not valid"; exit 1; }
     conf="${TMP}"  # the root-only copy, from here on
@@ -376,7 +416,7 @@ tunnel_up() {
     dns_restore  # DNS servers left from a tunnel before a restart or a crash go back before they are saved again
     # Server names become addresses here; with the kill switch on, root's DNS is let out meanwhile.
     for e in "${endpoints[@]}"; do host="${e%:*}"; [[ "${host}" == \[*\] ]] || is_v4 "${host}" || names=1; done
-    if [[ "${names}" -eq 1 && -f "${SUPPORT}/killswitch.pf" ]]; then RESOLVING=1; pf_reload_if_on; fi
+    if [[ "${names}" -eq 1 && -f "${SUPPORT}/killswitch.pf" ]]; then resolve_open; fi
     for e in "${endpoints[@]}"; do
         host="${e%:*}"
         if [[ "${host}" == \[*\] ]] || is_v4 "${host}"; then resolved+=("${e}"); continue; fi
@@ -384,15 +424,16 @@ tunnel_up() {
         if is_v6 "${ip}"; then ip="[${ip}]"; fi
         resolved+=("${ip}:${e##*:}"); pairs="${pairs} ${e} ${ip}:${e##*:}"
     done
-    if [[ -n "${RESOLVING}" ]]; then RESOLVING=""; pf_reload_if_on; fi
+    if [[ -n "${RESOLVING}" ]]; then resolve_close || { err "root's DNS could not be shut again"; exit 1; }; fi
     [[ ${#resolved[@]} -eq ${#endpoints[@]} ]] || { err "the server's address could not be found: is the name right, and are you online?"; exit 1; }
     { mkdir -p "${RUN}" "${WG_RUN}" && chmod 0755 "${RUN}"; } || exit 1
     remove_in "${RUN}" tun.name
-    before="$(tun_socks)"
+    UP_BEFORE="$(tun_socks)"
+    UP_PENDING=1
     WG_TUN_NAME_FILE="${RUN}/tun.name" "${BIN}/wireguard-go" utun >/dev/null 2>&1 || { err "the tunnel could not start"; exit 1; }
     iface="$(cat "${RUN}/tun.name" 2>/dev/null)"
     # From here a failure takes down what started: the utun it named, else the one whose socket is new.
-    if [[ ! "${iface}" =~ ${IFACE_RE} ]]; then TUN_IFACE="$(new_tun "${before}")"; fail "the tunnel did not say its interface"; fi
+    if [[ ! "${iface}" =~ ${IFACE_RE} ]]; then TUN_IFACE="$(new_tun "${UP_BEFORE}")"; fail "the tunnel did not say its interface"; fi
     TUN_IFACE="${iface}"
     gw4="$(gateway inet)"; gw6="$(gateway inet6)"
     { echo "iface=${iface}"; echo "profile=${profile}"; echo "server=${server}"; echo "since=$(date +%s)"
@@ -425,18 +466,20 @@ tunnel_up() {
     # Handshake and transfer for the app every 5 s while the tunnel's socket is there.
     ( while [[ -S "${WG_RUN}/${iface}.sock" ]]; do sleep 5; stats_once "${iface}"; done ) </dev/null >/dev/null 2>&1 &
     echo "pid=$!" | record stats.pid
+    UP_PENDING=""
     echo "iface=${iface}"
 }
 
 case "${1:-}" in
     up) shift; tunnel_up "$@" ;;
-    down) [[ $# -eq 1 ]] || usage; need_root; tunnel_down ;;
-    killswitch-on) [[ $# -eq 5 && "$2" == --rules && "$4" == --uid && "$5" =~ ${UID_RE} ]] || usage; need_root; killswitch_on "$3" "$5" ;;
+    down) [[ $# -eq 1 ]] || usage; need_root; resolve_leftover; tunnel_down ;;
+    killswitch-on) [[ $# -eq 5 && "$2" == --rules && "$4" == --uid && "$5" =~ ${UID_RE} ]] || usage; need_root; resolve_leftover; killswitch_on "$3" "$5" ;;
     killswitch-off) [[ $# -eq 1 ]] || usage; need_root; killswitch_off ;;
     version) [[ $# -eq 1 ]] || usage; echo "${HELPER_VERSION}" ;;
     restore)
         [[ $# -eq 1 ]] || usage; need_root
         [[ -f "${SUPPORT}/killswitch.pf" ]] || exit 0
+        resolve_leftover
         remove_in "${RUN}" pf.token  # a token from before the restart means nothing now
         pf_load ;;
     *) usage ;;

@@ -41,11 +41,20 @@ esac`);
   stub(stubs, 'pfctl', `case "$*" in
   "-s rules") echo 'anchor "com.apple/*" all' ;;
   -E) echo "No ALTQ support in kernel"; echo "Token : 12345" ;;
+  *"/resolve -f -") cat > "${root}/pf.resolve" ;;
+  *"/resolve -F rules") if [[ -e "${root}/pf.resolve" && -s "${root}/flush-fails" ]]; then n="$(cat "${root}/flush-fails")"; echo $((n - 1)) > "${root}/flush-fails"; [[ "$n" -gt 0 ]] && exit 1; fi
+    rm -f "${root}/pf.resolve" ;;
   *"-f -") [[ -e "${root}/pf-fail" ]] && exit 1; cat > "${root}/pf.loaded" ;;
 esac`);
   stub(stubs, 'launchctl', '');
+  // scutil --dns: the Mac's resolvers (a scoped fe80:: one and a bad line are not taken).
+  stub(stubs, 'scutil', `[[ -e "${root}/no-resolvers" ]] && exit 0
+printf 'DNS configuration\\n\\nresolver #1\\n  search domain[0] : lan\\n  nameserver[0] : 192.168.1.1\\n  nameserver[1] : fe80::1%%en0\\n'
+printf '  nameserver[2] : 2001:db8::53\\n  nameserver[3] : 1.2.3.4;id\\n\\nresolver #2\\n  domain   : local\\n  options  : mdns\\n\\n'
+printf 'DNS configuration (for scoped queries)\\n\\nresolver #1\\n  nameserver[0] : 192.168.1.1\\n'`);
   // dig: notes the pf rules loaded while it runs; home.duckdns.org is 203.0.113.7 unless dig-fail.
-  stub(stubs, 'dig', `cp "${root}/pf.loaded" "${root}/pf.at-dig" 2>/dev/null
+  stub(stubs, 'dig', `cp "${root}/pf.loaded" "${root}/pf.at-dig" 2>/dev/null; cp "${root}/pf.resolve" "${root}/pf.resolve-at-dig" 2>/dev/null
+echo "$HOME" > "${root}/dig.home"
 [[ -e "${root}/dig-fail" ]] && exit 0
 [[ "$4 $5" == "home.duckdns.org A" ]] && printf 'home.duckdns.org.\\n203.0.113.7\\n'`);
   const conf = path.join(root, 'tunnel.conf');
@@ -59,6 +68,8 @@ esac`);
   const done = () => fs.rmSync(root, { recursive: true, force: true });
   return { root, bin, conf, run, calls, read, exists, done };
 }
+const RESOLVERS_RULE = 'pass out quick proto { udp tcp } from any to { 192.168.1.1 2001:db8::53 } port 53 user root';
+const HOOK = 'anchor "resolve"';
 const upArgs = (conf, uid = UID) => ['up', '--profile', 'home', '--server', 'home.duckdns.org:51820', '--conf', conf, '--uid', uid,
   '--addr', '10.8.0.2/32', '--addr', 'fd08::2/128', '--dns', '10.8.0.1', '--route', '0.0.0.0/1', '--route', '128.0.0.0/1',
   '--route', '::/1', '--route', '8000::/1', '--endpoint', 'home.duckdns.org:51820'];
@@ -88,6 +99,7 @@ test('up: wireguard-go on a utun, setconf, addresses, routes, server route, DNS,
   assert.deepEqual(fs.readdirSync(path.join(t.root, 'var/run/novrin-vpn')).filter(f => f.startsWith('.in.')), [], 'the copies are deleted');
   assert.equal(fs.statSync(path.join(t.root, 'var/run/novrin-vpn/state')).mode & 0o777, 0o644);
   assert.ok(!c.some(l => l.startsWith('pfctl')), 'no pf change while the kill switch is off');
+  assert.equal(t.read('dig.home'), '/var/empty\n', 'dig reads no ~/.digrc of the caller');
   t.done();
 });
 
@@ -194,12 +206,14 @@ test('killed while it looks up a server name: root DNS is shut again', async () 
   const exited = new Promise(resolve => child.on('exit', resolve));
   for (let i = 0; i < 200 && !t.exists('dig-started'); i += 1) await new Promise(res => setTimeout(res, 50));
   assert.ok(t.exists('dig-started'), 'dig ran');
-  assert.ok(t.read('pf.loaded').includes(pf.RESOLVE_RULE), 'root DNS is let out while dig runs');
+  assert.equal(t.read('pf.resolve'), `${RESOLVERS_RULE}\n`, 'root DNS is let out while dig runs');
+  assert.ok(t.read('pf.loaded').includes(HOOK));
   process.kill(-child.pid, 'SIGTERM');
   const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 10000);
   await exited;
   clearTimeout(timer);
-  assert.ok(!t.read('pf.loaded').includes(pf.RESOLVE_RULE), 'the rules loaded last have no DNS exception');
+  assert.ok(!t.exists('pf.resolve'), 'the DNS exception is flushed');
+  assert.ok(!t.read('pf.loaded').includes(HOOK), 'the rules loaded last have no DNS exception');
   t.done();
 });
 
@@ -212,8 +226,10 @@ test('a server name that does not resolve: nothing starts, and root DNS is shut 
   const r = t.run(upArgs(t.conf));
   assert.equal(r.status, 1);
   assert.match(r.stderr, /server's address could not be found/);
-  assert.ok(t.read('pf.at-dig').includes(pf.RESOLVE_RULE));
+  assert.ok(t.read('pf.at-dig').includes(HOOK));
+  assert.equal(t.read('pf.resolve-at-dig'), `${RESOLVERS_RULE}\n`);
   assert.equal(t.read('pf.loaded'), pf.rules(), 'the saved rules alone: no DNS exception left behind');
+  assert.ok(!t.exists('pf.resolve'));
   assert.ok(!t.calls().some(l => l.startsWith('wireguard-go')) && !t.exists('var/run/novrin-vpn/state'));
   t.done();
 });
@@ -259,7 +275,7 @@ test('kill switch on: rules, boot job, pf anchor and token; the tunnel gets its 
   r = t.run(upArgs(t.conf));
   assert.equal(r.status, 0, r.stderr);
   // Kill switch DNS: root's DNS was let out only while dig ran, then the server and the tunnel.
-  assert.deepEqual(t.read('pf.at-dig').split('\n').slice(0, -1), pf.rules().replace(`${pf.SESSION_MARK}\n`, `${pf.SESSION_MARK}\n${pf.RESOLVE_RULE}\n`).split('\n').slice(0, -1));
+  assert.deepEqual(t.read('pf.at-dig').split('\n').slice(0, -1), pf.rules().replace(`${pf.SESSION_MARK}\n`, `${pf.SESSION_MARK}\n${HOOK}\n`).split('\n').slice(0, -1));
   assert.equal(t.read('pf.loaded'), pf.rules().replace(`${pf.SESSION_MARK}\n`,
     `${pf.SESSION_MARK}\n${pf.sessionRules('utun9', [{ ip: '203.0.113.7', port: 51820 }]).join('\n')}\n`));
   assert.ok(t.calls().indexOf(`pfctl -q -a com.apple/100.org.novrin.vpn -f -`) < t.calls().findIndex(l => l.startsWith('wg setconf')));
@@ -396,4 +412,106 @@ test('outside the tests, a normal user is refused before anything runs', () => {
   const r = spawnSync('/bin/bash', [HELPER, 'down'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /runs as root/);
+});
+
+// --- An interrupted or failed up; root's DNS rule -----------------------------------------------
+const helperEnv = t => ({ PATH: `${path.join(t.root, 'stubs')}:/usr/bin:/bin`, HOME: t.root, NOVRIN_VPN_TEST_ROOT: t.root });
+const waitFor = async (t, rel) => { for (let i = 0; i < 200 && !t.exists(rel); i += 1) await new Promise(res => setTimeout(res, 50)); return t.exists(rel); };
+const tornDown = (t, c) => {
+  assert.ok(c.includes('route -q -n delete -inet 203.0.113.7'), 'the server route is removed');
+  assert.ok(c.includes('networksetup -setdnsservers USB LAN 1.1.1.1 8.8.8.8') || !c.some(l => l.startsWith('networksetup -setdnsservers')), 'DNS put back');
+  for (const gone of ['var/run/wireguard/utun9.sock', 'var/run/novrin-vpn/state', 'Library/Application Support/Novrin VPN/dns.saved']) {
+    assert.ok(!t.exists(gone), `${gone}: wireguard-go stops (its utun and routes go with it)`);
+  }
+};
+
+test('killed once the tunnel is starting: the routes, wireguard-go, DNS and the record are taken down', async () => {
+  const t = setup();
+  // wg show (the first stats, after the routes and DNS) blocks.
+  fs.writeFileSync(path.join(t.bin, 'wg'), `#!/bin/bash\necho "wg $*" >> "${t.root}/calls.log"\n[[ "$1" == show ]] && { : > "${t.root}/wg-show"; sleep 30; }\nexit 0\n`, { mode: 0o755 });
+  const child = spawn('/bin/bash', [path.join(t.bin, 'novrin-vpn-helper'), ...upArgs(t.conf)], { detached: true, stdio: 'ignore', env: helperEnv(t) });
+  const exited = new Promise(resolve => child.on('exit', resolve));
+  assert.ok(await waitFor(t, 'wg-show'), 'the helper reached the stats');
+  assert.ok(t.calls().includes('networksetup -setdnsservers USB LAN 10.8.0.1') && t.exists('var/run/novrin-vpn/state'));
+  process.kill(-child.pid, 'SIGTERM');
+  const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 10000);
+  await exited;
+  clearTimeout(timer);
+  tornDown(t, t.calls());
+  assert.ok(t.calls().includes('networksetup -setdnsservers USB LAN 1.1.1.1 8.8.8.8'));
+  t.done();
+});
+
+test('a failing step with nobody reading stderr any more: the tunnel is still taken down', async () => {
+  const t = setup();
+  // The route to the tunnel fails, once the reader of stderr is gone.
+  fs.writeFileSync(path.join(t.root, 'stubs', 'route'), `#!/bin/bash
+echo "route $*" >> "${t.root}/calls.log"
+[[ "$1 $2 $4" == "-n get default" && "$3" == -inet ]] && echo "    gateway: 192.168.1.1"
+if [[ "$*" == *"0.0.0.0/1 -interface"* ]]; then for _ in $(seq 100); do [[ -e "${t.root}/reader-closed" ]] && break; sleep 0.1; done; exit 1; fi
+exit 0
+`, { mode: 0o755 });
+  const child = spawn('/bin/bash', [path.join(t.bin, 'novrin-vpn-helper'), ...upArgs(t.conf)], { stdio: ['ignore', 'ignore', 'pipe'], env: helperEnv(t) });
+  const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve({ code, signal })));
+  child.stderr.destroy();
+  fs.writeFileSync(path.join(t.root, 'reader-closed'), '');
+  const { code, signal } = await exited;
+  assert.deepEqual({ code, signal }, { code: 1, signal: null }, 'it fails, and is not killed by SIGPIPE');
+  tornDown(t, t.calls());
+  t.done();
+});
+
+test("root's DNS rule: kept while pf will not drop it, tried again, then removed on the way out", () => {
+  for (const fails of [1, 2]) {
+    const t = setup();
+    const rules = path.join(t.root, 'rules.pf');
+    fs.writeFileSync(rules, pf.rules());
+    assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
+    fs.writeFileSync(path.join(t.root, 'flush-fails'), String(fails));
+    fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+    const r = t.run(upArgs(t.conf));
+    const flushes = t.calls().filter(l => l === 'pfctl -q -a com.apple/100.org.novrin.vpn/resolve -F rules').length;
+    if (fails === 1) {
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(flushes, 1 + 2, 'leftover flush, then the close and its retry');
+    } else {
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /root's DNS could not be shut again/);
+      assert.equal(flushes, 1 + 2 + 1, 'the exit flushes once more');
+      assert.ok(!t.calls().some(l => l.startsWith('wireguard-go')), 'no tunnel starts with the exception open');
+    }
+    assert.ok(!t.exists('pf.resolve'), `${fails}: the rule is gone`);
+    assert.ok(!t.read('pf.loaded').includes(HOOK), `${fails}: the anchor no longer calls it`);
+    t.done();
+  }
+});
+
+test("root's DNS rule a killed helper left: every action flushes it first", () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
+  const FLUSH = 'pfctl -q -a com.apple/100.org.novrin.vpn/resolve -F rules';
+  for (const args of [['restore'], upArgs(t.conf), ['down'], ['killswitch-on', '--rules', rules, '--uid', UID], ['killswitch-off']]) {
+    fs.writeFileSync(path.join(t.root, 'pf.resolve'), `${RESOLVERS_RULE}\n`);
+    fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+    const r = t.run(args);
+    assert.equal(r.status, 0, `${args[0]}: ${r.stderr}`);
+    assert.equal(t.calls().find(l => l.startsWith('pfctl')), FLUSH, `${args[0]}: the first pf change`);
+    assert.ok(!t.exists('pf.resolve') || args[0] === 'up', args[0]);
+  }
+  t.done();
+});
+
+test("root's DNS rule names the Mac's resolvers, else any address", () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
+  assert.equal(t.run(upArgs(t.conf)).status, 0);
+  assert.equal(t.read('pf.resolve-at-dig'), `${RESOLVERS_RULE}\n`);
+  fs.writeFileSync(path.join(t.root, 'no-resolvers'), '');
+  assert.equal(t.run(upArgs(t.conf)).status, 0);
+  assert.equal(t.read('pf.resolve-at-dig'), `${pf.RESOLVE_RULE}\n`);
+  t.done();
 });

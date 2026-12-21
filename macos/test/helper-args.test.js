@@ -42,9 +42,23 @@ test('osascript: the privileged command, quoted for AppleScript, with the admin 
   assert.equal(h.shellQuote("a'b"), `'a'\\''b'`);
   assert.throws(() => h.osascript({ ...SOURCES, wg: '/x/"; do shell script "id' }, ['down']));
 });
+test('privileged command: an emptied environment, then the install script; bash runs the installed helper without startup files', () => {
+  const script = h.rootScript(SOURCES, ['down']);
+  assert.equal(h.privilegedCommand(SOURCES, ['down']), `exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root /bin/sh -c ${h.shellQuote(script)}`);
+  assert.ok(script.endsWith(`; exec /bin/bash --noprofile --norc '${INSTALLED}/novrin-vpn-helper' 'down'`), script);
+  assert.throws(() => h.privilegedCommand(SOURCES, ['down'], h.SUPPORT, '/x;id'));
+});
+test("osascript runs with only PATH from the app's environment", async () => {
+  const seen = [];
+  const fake = (file, args, opts, cb) => { seen.push({ file, args, opts }); cb(seen.length > 1 ? new Error('x') : null, 'ok', 'User canceled'); };
+  assert.equal(await h.runAdmin(fake, SOURCES, ['down']), 'ok');
+  await assert.rejects(h.runAdmin(fake, SOURCES, ['down']), e => e.stderr === 'User canceled');
+  assert.equal(seen[0].file, '/usr/bin/osascript');
+  assert.deepEqual(seen[0].args, ['-e', h.osascript(SOURCES, ['down'])]);
+  assert.deepEqual(seen[0].opts.env, { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' });
+});
 test('privileged command: installs into the root-owned bin/, then runs the installed helper, never the bundle copy', () => {
-  const cmd = h.privilegedCommand(SOURCES, ['down']);
-  assert.ok(cmd.endsWith(`; exec '${INSTALLED}/novrin-vpn-helper' 'down'`), cmd);
+  const cmd = h.rootScript(SOURCES, ['down']);
   assert.ok(cmd.startsWith(`mkdir -p '${INSTALLED}' && chown root:wheel '/Library/Application Support/Novrin VPN' '${INSTALLED}' && chmod 0755 `), cmd);
   for (const [name, src] of Object.entries(SOURCES)) {
     const dst = `'${INSTALLED}/${name}'`, tmp = `'${INSTALLED}/.${name}.new'`;
@@ -59,8 +73,11 @@ test('paths with parentheses ("Novrin VPN (1).app") are taken and quoted', () =>
   const res = '/Applications/Novrin VPN (1).app/Contents/Resources';
   const s = h.osascript({ 'novrin-vpn-helper': `${res}/novrin-vpn-helper`, wg: `${res}/bin/wg`, 'wireguard-go': `${res}/bin/wireguard-go` },
     h.killswitchOnArgs('/Users/a/Novrin VPN (1)/r.pf', 501));
-  assert.ok(s.includes(`cmp -s '${res}/novrin-vpn-helper'`));
-  assert.ok(s.endsWith(`exec '${INSTALLED}/novrin-vpn-helper' 'killswitch-on' '--rules' '/Users/a/Novrin VPN (1)/r.pf' '--uid' '501'" with administrator privileges with prompt "Novrin VPN needs your password to change the network."`));
+  const script = h.rootScript({ 'novrin-vpn-helper': `${res}/novrin-vpn-helper`, wg: `${res}/bin/wg`, 'wireguard-go': `${res}/bin/wireguard-go` },
+    h.killswitchOnArgs('/Users/a/Novrin VPN (1)/r.pf', 501));
+  assert.ok(script.includes(`cmp -s '${res}/novrin-vpn-helper'`));
+  assert.ok(script.endsWith(`exec /bin/bash --noprofile --norc '${INSTALLED}/novrin-vpn-helper' 'killswitch-on' '--rules' '/Users/a/Novrin VPN (1)/r.pf' '--uid' '501'`));
+  assert.ok(s.endsWith(`'" with administrator privileges with prompt "Novrin VPN needs your password to change the network."`), s);
   assert.throws(() => h.osascript({ ...SOURCES, 'novrin-vpn-helper': '/x/$(id)' }, ['down']));
 });
 test('privileged command, run with stand-ins under a test folder: installs when missing or different, not when equal', () => {
@@ -77,7 +94,7 @@ test('privileged command, run with stand-ins under a test folder: installs when 
     const sources = Object.fromEntries(['novrin-vpn-helper', 'wg', 'wireguard-go'].map(n => [n, path.join(src, n)]));
     const run = () => {
       fs.rmSync(path.join(root, 'chown.log'), { force: true });
-      const r = spawnSync('/bin/sh', ['-c', h.privilegedCommand(sources, ['version'], support)], { encoding: 'utf8', env: { PATH: `${stubs}:/usr/bin:/bin` } });
+      const r = spawnSync('/bin/sh', ['-c', h.privilegedCommand(sources, ['version'], support, `${stubs}:/usr/bin:/bin`)], { encoding: 'utf8', env: {} });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, '1\n', 'the installed helper ran');
       return fs.existsSync(path.join(root, 'chown.log')) ? fs.readFileSync(path.join(root, 'chown.log'), 'utf8') : '';
@@ -104,6 +121,16 @@ test('privileged command, run with stand-ins under a test folder: installs when 
     assert.equal(fs.readFileSync(path.join(bin, 'wireguard-go'), 'utf8'), 'wireguard-go 1\n', 'missing: installed again');
     assert.equal(ino('novrin-vpn-helper'), before['novrin-vpn-helper'], 'the unchanged helper is left as it was');
     assert.ok(!chowned.includes('novrin-vpn-helper.new'));
+    // The caller's BASH_ENV: bash would run it (the control), the privileged command never does.
+    const marker = path.join(root, 'marker'), bashEnv = path.join(root, 'bash-env.sh');
+    fs.writeFileSync(bashEnv, `: > '${marker}'\n`);
+    const env = { PATH: `${stubs}:/usr/bin:/bin`, BASH_ENV: bashEnv, HOME: root };
+    spawnSync('/bin/bash', [path.join(bin, 'novrin-vpn-helper'), 'version'], { env });
+    assert.ok(fs.existsSync(marker), 'control: bash runs BASH_ENV');
+    fs.rmSync(marker);
+    const r = spawnSync('/bin/sh', ['-c', h.privilegedCommand(sources, ['version'], support, `${stubs}:/usr/bin:/bin`)], { encoding: 'utf8', env });
+    assert.equal(r.stdout, '1\n', r.stderr);
+    assert.ok(!fs.existsSync(marker), "the caller's BASH_ENV never runs");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 test('a cancelled password prompt is recognised', () => {
