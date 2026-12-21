@@ -18,7 +18,9 @@
 #                     install a LaunchDaemon that runs the installed helper at boot to load them again
 #   killswitch-off    remove the rules and the LaunchDaemon (the installed helper stays); pf goes back
 #                     to how it was
-#   restore           at boot (the LaunchDaemon): load the saved rules again
+#   restore           at boot (the LaunchDaemon): load the saved rules again, checked in force (tried 6 times,
+#                     10 s apart); if pf still does not enforce them, the rules and the boot job stay and
+#                     the record says state=failed reason=pf-disabled|no-anchor|not-loaded (fail closed)
 #   version           print HELPER_VERSION
 # FILE is the app's, in a folder its user can write; N is that user's uid (the file's owner).
 # Records for the app (readable by all, never a key) in /var/run/novrin-vpn: state, stats, killswitch.
@@ -61,7 +63,11 @@ SESSION_MARK='# session rules (the tunnel), added by the helper'
 # the Mac's resolvers only, by a rule in its own sub-anchor: every action flushes it first, so one a
 # killed helper left is gone at the next run.
 RESOLVE_ANCHOR="${ANCHOR}/resolve"
-RESOLVING=""
+RESOLVING=""   # set while ANCHOR calls RESOLVE_ANCHOR
+RESOLVE_LEFT=""  # set while root's DNS rule is still in RESOLVE_ANCHOR (the anchor no longer calls it)
+PF_REASON=""   # why pf_check failed: pf-disabled | no-anchor
+RESTORE_TRIES=6
+RESTORE_WAIT=10
 TUN_IFACE=""  # the utun this run started, for tunnel_down before (or without) the state record
 UP_PENDING=""  # set from wireguard-go's start until up is done: an exit meanwhile takes the tunnel down
 UP_BEFORE=""   # the utun sockets there before wireguard-go started
@@ -164,6 +170,7 @@ remove_temps() {
     for f in ${TEMPS[@]+"${TEMPS[@]}"}; do remove_in "${RUN}" "${f##*/}"; done
 }
 on_exit() {  # however the helper ends: a half-made tunnel taken down, root's DNS shut again, the copies deleted
+    trap '' INT TERM HUP  # a second signal never stops the clean-up halfway
     if [[ -n "${UP_PENDING}" ]]; then
         if [[ -z "${TUN_IFACE}" ]]; then
             TUN_IFACE="$(cat "${RUN}/tun.name" 2>/dev/null)"
@@ -172,7 +179,7 @@ on_exit() {  # however the helper ends: a half-made tunnel taken down, root's DN
         tunnel_down
         UP_PENDING=""
     fi
-    if [[ -n "${RESOLVING}" ]]; then resolve_close || err "root's DNS could not be shut again"; fi
+    if [[ -n "${RESOLVING}${RESOLVE_LEFT}" ]]; then resolve_close || err "root's DNS could not be shut again"; fi
     remove_temps
 }
 trap on_exit EXIT
@@ -218,20 +225,24 @@ dns_set() {  # IP...: on every network service; what each had is saved first, un
         networksetup -setdnsservers "${svc}" "$@" >/dev/null 2>&1 || err "could not set the DNS servers of ${svc}"
     done
 }
-dns_restore() {  # the saved DNS servers back; the saved copy is deleted only once every service took them
-    local svc cur all ok=1
+dns_restore() {  # the saved DNS servers back; the saved copy keeps only those that did not go back
+    local svc cur all left=""
     local -a servers
     [[ -f "${DNS_SAVED}" ]] || return 0
-    # A service that is gone (no longer listed, enabled or not) has nothing to put back: it counts as done.
+    # A service that is gone (no longer listed, enabled or not) has nothing to put back: it is dropped.
     # With no list at all (networksetup failed), every service is tried.
     all="$(networksetup -listallnetworkservices 2>/dev/null | sed '1d; s/^\*//')"
     while IFS=$'\t' read -r svc cur; do
         [[ -n "${svc}" ]] || continue
         if [[ -n "${all}" ]] && ! grep -qxF -- "${svc}" <<< "${all}"; then continue; fi
         read -r -a servers <<< "${cur:-Empty}"
-        networksetup -setdnsservers "${svc}" "${servers[@]}" >/dev/null 2>&1 || { err "could not put back the DNS servers of ${svc}"; ok=""; }
+        networksetup -setdnsservers "${svc}" "${servers[@]}" >/dev/null 2>&1 \
+            || { err "could not put back the DNS servers of ${svc}"; left="${left}${svc}"$'\t'"${cur}"$'\n'; }
     done < "${DNS_SAVED}"
-    if [[ -n "${ok}" ]]; then remove_in "${SUPPORT}" dns.saved; fi
+    # A later try (the next down) never sets again a service that already took its servers back.
+    if [[ -z "${left}" ]]; then remove_in "${SUPPORT}" dns.saved; return 0; fi
+    { printf '%s' "${left}" > "${DNS_SAVED}.new" && chmod 0644 "${DNS_SAVED}.new" && mv -f "${DNS_SAVED}.new" "${DNS_SAVED}"; } \
+        || remove_in "${SUPPORT}" dns.saved.new
 }
 
 # --- pf (the kill switch) ---------------------------------------------------------------------
@@ -273,12 +284,14 @@ pf_load() {  # load the anchor (macOS's own rules first, if pf has none) and ena
         if [[ -n "${token}" ]]; then echo "${token}" > "${RUN}/pf.token"; else err "pf gave no enable token"; fi
     fi
 }
-pf_check() {  # pf is enabled and its main ruleset evaluates com.apple/*, so the anchor is in force
+pf_check() {  # pf is enabled and its main ruleset evaluates com.apple/*, so the anchor is in force; else sets PF_REASON
     if ! pfctl -s info 2>/dev/null | grep -q '^Status: Enabled'; then
+        PF_REASON=pf-disabled
         err "The kill switch couldn't be turned on: pf isn't enabled. Another app may be managing the firewall."
         return 1
     fi
     if ! pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then
+        PF_REASON=no-anchor
         err "The kill switch couldn't be turned on: pf isn't using Apple's anchor. Another app may have replaced macOS's firewall rules."
         return 1
     fi
@@ -288,28 +301,49 @@ pf_on() {  # load, check, and only then record the kill switch as on: 1 not load
     pf_check || return 2
     echo "state=loaded" | record killswitch
 }
-pf_reload_if_on() {  # after up/down: the tunnel's rule follows the tunnel
-    [[ -f "${SUPPORT}/killswitch.pf" ]] || return 0
-    pf_rules | pfctl -q -a "${ANCHOR}" -f - || err "pf refused the kill switch rules"
+pf_restore() {  # at boot: fail closed. pf may not be ready yet, so load and check are tried again; if
+    # the rules are still not in force, the rules and the boot job stay (the next boot tries again) and
+    # the record says why, for the app to warn. A later on or restore that works records loaded.
+    local try=1
+    while :; do
+        PF_REASON=not-loaded
+        if pf_load && pf_check; then echo "state=loaded" | record killswitch; return 0; fi
+        [[ "${try}" -lt "${RESTORE_TRIES}" ]] || break
+        try=$((try + 1))
+        sleep "${RESTORE_WAIT}"
+    done
+    printf 'state=failed\nreason=%s\n' "${PF_REASON}" | record killswitch
+    err "the kill switch is not in force (${PF_REASON}); its rules and boot job are kept"
+    return 1
 }
-resolve_rule() {  # root's DNS out to the Mac's resolvers now (scutil --dns), else to any address
+pf_reload_if_on() {  # after up/down: the tunnel's rule follows the tunnel; 1 if pf refused the rules
+    [[ -f "${SUPPORT}/killswitch.pf" ]] || return 0
+    pf_rules | pfctl -q -a "${ANCHOR}" -f - || { err "pf refused the kill switch rules"; return 1; }
+}
+RESOLV_CONF="${ROOT}/etc/resolv.conf"
+resolve_rule() {  # root's DNS out to the Mac's resolvers now (scutil --dns and resolv.conf); 1 with none
     local ip to=""
     while IFS= read -r ip; do
         if is_v4 "${ip}" || is_v6 "${ip}"; then [[ " ${to} " == *" ${ip} "* ]] || to="${to} ${ip}"; fi
-    done < <(scutil --dns 2>/dev/null | sed -n 's/^[[:space:]]*nameserver\[[0-9]*\][[:space:]]*:[[:space:]]*//p')
-    if [[ -n "${to}" ]]; then echo "pass out quick proto { udp tcp } from any to {${to} } port 53 user root"
-    else echo 'pass out quick proto { udp tcp } from any to any port 53 user root'; fi
+    done < <(scutil --dns 2>/dev/null | sed -n 's/^[[:space:]]*nameserver\[[0-9]*\][[:space:]]*:[[:space:]]*//p'
+             sed -n 's/^[[:space:]]*nameserver[[:space:]][[:space:]]*\([^[:space:]%]*\).*$/\1/p' "${RESOLV_CONF}" 2>/dev/null)
+    [[ -n "${to}" ]] || return 1  # never a rule to any address
+    echo "pass out quick proto { udp tcp } from any to {${to} } port 53 user root"
 }
 resolve_open() {  # the rule in RESOLVE_ANCHOR, then ANCHOR with the rule that calls it
+    local rule
+    rule="$(resolve_rule)" || { err "the server's name could not be looked up: the Mac has no DNS server (are you online?)"; return 1; }
     RESOLVING=1
-    resolve_rule | pfctl -q -a "${RESOLVE_ANCHOR}" -f - || err "pf refused root's DNS rule"
+    printf '%s\n' "${rule}" | pfctl -q -a "${RESOLVE_ANCHOR}" -f - || err "pf refused root's DNS rule"
     pf_reload_if_on
 }
 resolve_flush() { pfctl -q -a "${RESOLVE_ANCHOR}" -F rules >/dev/null 2>&1; }
-resolve_close() {  # RESOLVING stays set until pf has dropped the rule (tried twice)
-    resolve_flush || resolve_flush || return 1
+resolve_close() {  # the anchor stops calling the rule first (tried twice), then the rule goes (tried twice)
     RESOLVING=""
-    pf_reload_if_on
+    pf_reload_if_on || pf_reload_if_on || { RESOLVING=1; return 1; }
+    RESOLVE_LEFT=1
+    resolve_flush || resolve_flush || return 1
+    RESOLVE_LEFT=""
 }
 resolve_leftover() {  # first in every action while the kill switch is on: a rule a killed helper left goes
     [[ -f "${SUPPORT}/killswitch.pf" ]] || return 0
@@ -370,7 +404,7 @@ gateway() {  # inet|inet6: the default route's gateway now (before the tunnel's 
     route -n get "-$1" default 2>/dev/null | awk '$1 == "gateway:" { print $2; exit }'
 }
 tunnel_down() {
-    local iface ep pid
+    local iface ep pid puid ppid pcmd
     iface="$(state_get iface | head -n 1)"
     if [[ -z "${iface}" ]]; then iface="${TUN_IFACE}"; fi
     dns_restore
@@ -379,10 +413,14 @@ tunnel_down() {
         elif is_v6 "${ep}"; then route -q -n delete -inet6 "${ep}" >/dev/null 2>&1; fi
     done < <(state_get hostroute)
     # The stats loop stops by itself once the socket is gone; it is signalled only while that pid is
-    # still this helper's (a pid can be reused by anything).
+    # still this helper's (a pid can be reused by anything): root's, an orphan of the up that started
+    # it (parent 1), running novrin-vpn-helper. Tests run as their user.
     pid="$(state_get pid stats.pid | head -n 1)"
-    if [[ "${pid}" =~ ^[0-9]+$ ]] && ps -o command= -p "${pid}" 2>/dev/null | grep -q 'novrin-vpn-helper'; then
-        kill "${pid}" >/dev/null 2>&1
+    if [[ "${pid}" =~ ^[0-9]+$ ]]; then
+        read -r puid ppid pcmd < <(ps -o uid=,ppid=,command= -p "${pid}" 2>/dev/null)
+        if [[ "${puid:-}" == "${EUID}" && ( "${EUID}" -eq 0 || -n "${ROOT}" ) && "${ppid:-}" == 1 && "${pcmd:-}" == *novrin-vpn-helper* ]]; then
+            kill "${pid}" >/dev/null 2>&1
+        fi
     fi
     # wireguard-go stops when its socket goes; the utun and every route through it go with it.
     if [[ "${iface}" =~ ${IFACE_RE} ]]; then remove_in "${WG_RUN}" "${iface}.sock" "${iface}.name"; fi
@@ -456,7 +494,7 @@ tunnel_up() {
     dns_restore  # DNS servers left from a tunnel before a restart or a crash go back before they are saved again
     # Server names become addresses here; with the kill switch on, root's DNS is let out meanwhile.
     for e in "${endpoints[@]}"; do host="${e%:*}"; [[ "${host}" == \[*\] ]] || is_v4 "${host}" || names=1; done
-    if [[ "${names}" -eq 1 && -f "${SUPPORT}/killswitch.pf" ]]; then resolve_open; fi
+    if [[ "${names}" -eq 1 && -f "${SUPPORT}/killswitch.pf" ]]; then resolve_open || exit 1; fi
     for e in "${endpoints[@]}"; do
         host="${e%:*}"
         if [[ "${host}" == \[*\] ]] || is_v4 "${host}"; then resolved+=("${e}"); continue; fi
@@ -464,7 +502,7 @@ tunnel_up() {
         if is_v6 "${ip}"; then ip="[${ip}]"; fi
         resolved+=("${ip}:${e##*:}"); pairs="${pairs} ${e} ${ip}:${e##*:}"
     done
-    if [[ -n "${RESOLVING}" ]]; then resolve_close || { err "root's DNS could not be shut again"; exit 1; }; fi
+    if [[ -n "${RESOLVING}${RESOLVE_LEFT}" ]]; then resolve_close || { err "root's DNS could not be shut again"; exit 1; }; fi
     [[ ${#resolved[@]} -eq ${#endpoints[@]} ]] || { err "the server's address could not be found: is the name right, and are you online?"; exit 1; }
     { mkdir -p "${RUN}" "${WG_RUN}" && chmod 0755 "${RUN}"; } || exit 1
     remove_in "${RUN}" tun.name
@@ -521,7 +559,6 @@ case "${1:-}" in
         [[ -f "${SUPPORT}/killswitch.pf" ]] || exit 0
         resolve_leftover
         remove_in "${RUN}" pf.token  # a token from before the restart means nothing now
-        pf_on
-        case $? in 0) ;; 2) killswitch_off; exit 1 ;; *) exit 1 ;; esac ;;  # not in force: turned off, not left half on
+        pf_restore || exit 1 ;;
     *) usage ;;
 esac

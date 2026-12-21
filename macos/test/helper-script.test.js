@@ -44,7 +44,8 @@ esac`);
   "-s info") if [[ -e "${root}/pf-disabled" ]]; then echo "Status: Disabled for 0 days 00:00:01"; else echo "Status: Enabled for 0 days 00:00:01           Debug: Urgent"; fi ;;
   -E) echo "No ALTQ support in kernel"; echo "Token : 12345" ;;
   *"/resolve -f -") cat > "${root}/pf.resolve" ;;
-  *"/resolve -F rules") if [[ -e "${root}/pf.resolve" && -s "${root}/flush-fails" ]]; then n="$(cat "${root}/flush-fails")"; echo $((n - 1)) > "${root}/flush-fails"; [[ "$n" -gt 0 ]] && exit 1; fi
+  *"/resolve -F rules") if grep -qF 'anchor "resolve"' "${root}/pf.loaded" 2>/dev/null; then echo hook; else echo clean; fi >> "${root}/flush-saw"
+    if [[ -e "${root}/pf.resolve" && -s "${root}/flush-fails" ]]; then n="$(cat "${root}/flush-fails")"; echo $((n - 1)) > "${root}/flush-fails"; [[ "$n" -gt 0 ]] && exit 1; fi
     rm -f "${root}/pf.resolve" ;;
   *"-f -") [[ -e "${root}/pf-fail" ]] && exit 1; cat > "${root}/pf.loaded" ;;
 esac`);
@@ -510,16 +511,128 @@ test("root's DNS rule a killed helper left: every action flushes it first", () =
   t.done();
 });
 
-test("root's DNS rule names the Mac's resolvers, else any address", () => {
+test("root's DNS rule names the Mac's resolvers (scutil and resolv.conf), never any address", () => {
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
   assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
   assert.equal(t.run(upArgs(t.conf)).status, 0);
   assert.equal(t.read('pf.resolve-at-dig'), `${RESOLVERS_RULE}\n`);
+  // resolv.conf adds its nameservers (a scope dropped, a bad one and a repeat not taken).
+  fs.mkdirSync(path.join(t.root, 'etc'));
+  fs.writeFileSync(path.join(t.root, 'etc/resolv.conf'), '# macOS\nsearch lan\nnameserver 192.168.1.1\nnameserver fe80::53%en0\nnameserver 1.2.3.4;id\n  nameserver 9.9.9.9\n');
+  assert.equal(t.run(upArgs(t.conf)).status, 0);
+  assert.equal(t.read('pf.resolve-at-dig'), 'pass out quick proto { udp tcp } from any to { 192.168.1.1 2001:db8::53 fe80::53 9.9.9.9 } port 53 user root\n');
+  // Without scutil's resolvers, resolv.conf's alone.
   fs.writeFileSync(path.join(t.root, 'no-resolvers'), '');
   assert.equal(t.run(upArgs(t.conf)).status, 0);
-  assert.equal(t.read('pf.resolve-at-dig'), `${pf.RESOLVE_RULE}\n`);
+  assert.equal(t.read('pf.resolve-at-dig'), 'pass out quick proto { udp tcp } from any to { 192.168.1.1 fe80::53 9.9.9.9 } port 53 user root\n');
+  // With none at all, the lookup fails: no rule, no dig, nothing starts.
+  assert.equal(t.run(['down']).status, 0);
+  fs.rmSync(path.join(t.root, 'etc/resolv.conf'));
+  fs.rmSync(path.join(t.root, 'pf.resolve-at-dig'));
+  fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+  const r = t.run(upArgs(t.conf));
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /the Mac has no DNS server/);
+  assert.ok(!t.calls().some(l => l.endsWith('/resolve -f -') || /^(dig|wireguard-go) /.test(l)), 'no DNS rule, no lookup, no tunnel');
+  assert.ok(!t.exists('pf.resolve') && !t.read('pf.loaded').includes(HOOK) && !t.read('pf.loaded').includes(pf.RESOLVE_RULE));
+  t.done();
+});
+
+test("root's DNS rule is closed in order: the anchor stops calling it before it is flushed", () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
+  fs.writeFileSync(path.join(t.root, 'flush-fails'), '99');  // pf never drops the rule
+  const r = t.run(upArgs(t.conf));
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /root's DNS could not be shut again/);
+  assert.ok(!t.read('pf.loaded').includes(HOOK), 'the loaded rules no longer call the DNS exception');
+  const saw = t.read('flush-saw').trim().split('\n');
+  assert.ok(saw.length >= 4, saw.join(' '));
+  assert.deepEqual(saw.filter(x => x === 'hook'), [], 'every flush happened with the anchor no longer calling the rule');
+  t.done();
+});
+
+// sleep logs instead of waiting (only where no stats loop runs).
+const fastSleep = t => fs.writeFileSync(path.join(t.root, 'stubs', 'sleep'), `#!/bin/bash\necho "sleep $*" >> "${t.root}/calls.log"\nexit 0\n`, { mode: 0o755 });
+
+test('restore at boot that pf does not enforce: tried again, then failed is recorded and the rules and boot job are kept', () => {
+  for (const [knob, reason] of [['pf-disabled', 'pf-disabled'], ['no-apple-anchor', 'no-anchor'], ['pf-fail', 'not-loaded']]) {
+    const t = setup();
+    assert.equal(killswitchOn(t).status, 0);
+    fs.rmSync(path.join(t.root, 'var/run'), { recursive: true, force: true });  // macOS empties /var/run at boot
+    fastSleep(t);
+    fs.writeFileSync(path.join(t.root, knob), '');
+    fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+    let r = t.run(['restore']);
+    assert.equal(r.status, 1, `${knob}: ${r.stderr}`);
+    assert.match(r.stderr, /the kill switch is not in force/, knob);
+    const c = t.calls();
+    assert.equal(c.filter(l => l === 'pfctl -q -a com.apple/100.org.novrin.vpn -f -').length, 6, `${knob}: loaded 6 times`);
+    assert.deepEqual(c.filter(l => l.startsWith('sleep')), Array(5).fill('sleep 10'), `${knob}: 10 s apart`);
+    assert.equal(t.read('var/run/novrin-vpn/killswitch'), `state=failed\nreason=${reason}\n`, knob);
+    for (const kept of ['Library/LaunchDaemons/org.novrin.vpn.killswitch.plist', 'Library/Application Support/Novrin VPN/killswitch.pf']) {
+      assert.ok(t.exists(kept), `${knob}: ${kept} is kept`);
+    }
+    assert.ok(!c.some(l => l === 'pfctl -q -a com.apple/100.org.novrin.vpn -F all' || l.startsWith('pfctl -q -X') || l.startsWith('launchctl')), `${knob}: nothing is flushed or removed`);
+    if (knob !== 'pf-fail') assert.equal(t.read('pf.loaded'), pf.rules(), `${knob}: the rules stay loaded`);
+    // pf ready again: the next restore (or kill switch on) records loaded.
+    fs.rmSync(path.join(t.root, knob));
+    r = t.run(['restore']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=loaded\n');
+    if (knob === 'pf-disabled') {
+      fs.writeFileSync(path.join(t.root, knob), '');
+      assert.equal(t.run(['restore']).status, 1);
+      fs.rmSync(path.join(t.root, knob));
+      assert.equal(killswitchOn(t).status, 0);
+      assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=loaded\n', 'kill switch on clears failed');
+    }
+    t.done();
+  }
+});
+
+test('restore at boot: pf ready on a later try is loaded, nothing recorded as failed', () => {
+  const t = setup();
+  assert.equal(killswitchOn(t).status, 0);
+  fastSleep(t);
+  fs.writeFileSync(path.join(t.root, 'stubs', 'sleep'), `#!/bin/bash\necho "sleep $*" >> "${t.root}/calls.log"\nrm -f "${t.root}/pf-disabled"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(t.root, 'pf-disabled'), '');
+  const r = t.run(['restore']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=loaded\n');
+  t.done();
+});
+
+test('a second TERM while the helper tears down does not stop the clean-up', async () => {
+  const t = setup();
+  fs.writeFileSync(path.join(t.bin, 'wg'), `#!/bin/bash\necho "wg $*" >> "${t.root}/calls.log"\n[[ "$1" == show ]] && { : > "${t.root}/wg-show"; sleep 30; }\nexit 0\n`, { mode: 0o755 });
+  // networksetup putting the DNS servers back (the first step of the teardown) takes a moment.
+  fs.writeFileSync(path.join(t.root, 'stubs', 'networksetup'), `#!/bin/bash
+echo "networksetup $*" >> "${t.root}/calls.log"
+case "$1" in
+  -listallnetworkservices) printf 'An asterisk (*) denotes that a network service is disabled.\\nWi-Fi\\nUSB LAN\\n' ;;
+  -getdnsservers) printf '1.1.1.1\\n' ;;
+  -setdnsservers) [[ "$3" == 1.1.1.1 ]] && { : > "${t.root}/teardown"; /bin/sleep 1; } ;;
+esac
+exit 0
+`, { mode: 0o755 });
+  const child = spawn('/bin/bash', [path.join(t.bin, 'novrin-vpn-helper'), ...upArgs(t.conf)], { detached: true, stdio: 'ignore', env: helperEnv(t) });
+  const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve({ code, signal })));
+  assert.ok(await waitFor(t, 'wg-show'), 'the helper reached the stats');
+  process.kill(-child.pid, 'SIGTERM');
+  assert.ok(await waitFor(t, 'teardown'), 'the teardown started');
+  process.kill(child.pid, 'SIGTERM');  // the helper only: its networksetup goes on
+  const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 10000);
+  const { code } = await exited;
+  clearTimeout(timer);
+  assert.equal(code, 1);
+  const c = t.calls();
+  assert.ok(c.includes('route -q -n delete -inet 203.0.113.7'), 'the server route is removed after the second TERM');
+  for (const gone of ['var/run/wireguard/utun9.sock', 'var/run/novrin-vpn/state']) assert.ok(!t.exists(gone), gone);
   t.done();
 });
 
@@ -546,14 +659,13 @@ test('restore after a restart (/var/run emptied): the enable token is kept, and 
   t.done();
 });
 
-test('a kill switch pf does not enforce (pf disabled, or no com.apple anchor): turned off, never recorded as on', () => {
+test('kill switch on that pf does not enforce (pf disabled, or no com.apple anchor): turned off, never recorded as on', () => {
   for (const knob of ['pf-disabled', 'no-apple-anchor']) {
-    for (const action of ['killswitch-on', 'restore']) {
+    for (const action of ['killswitch-on']) {
       const t = setup();
-      if (action === 'restore') assert.equal(killswitchOn(t).status, 0);
       fs.writeFileSync(path.join(t.root, knob), '');
       fs.writeFileSync(path.join(t.root, 'calls.log'), '');
-      const r = action === 'restore' ? t.run(['restore']) : killswitchOn(t);
+      const r = killswitchOn(t);
       const what = `${knob} ${action}`;
       assert.equal(r.status, 1, `${what}: ${r.stderr}`);
       assert.match(r.stderr, knob === 'pf-disabled' ? /The kill switch couldn't be turned on: pf isn't enabled/
@@ -570,35 +682,65 @@ test('a kill switch pf does not enforce (pf disabled, or no com.apple anchor): t
   }
 });
 
-test('DNS of a service that is gone: skipped, the others put back, and the saved copy deleted', () => {
+test('DNS of a service that is gone: dropped from the saved copy; what did not go back stays, and only that is tried again', () => {
   const t = setup();
   statefulDns(t);
+  fs.writeFileSync(path.join(t.root, 'services'), 'Wi-Fi\n*Old VPN\nUSB LAN\nEthernet\n');
   assert.equal(t.run(upArgs(t.conf)).status, 0);
-  fs.writeFileSync(path.join(t.root, 'services'), 'Wi-Fi\n*Old VPN\n');  // USB LAN was unplugged and removed
+  const saved = 'Library/Application Support/Novrin VPN/dns.saved';
+  assert.equal(t.read(saved), "Wi-Fi\tEmpty\nUSB LAN\t1.1.1.1 8.8.8.8\nEthernet\t1.1.1.1 8.8.8.8\n");
+  fs.writeFileSync(path.join(t.root, 'services'), 'Wi-Fi\n*Old VPN\nUSB LAN\n');  // Ethernet was unplugged and removed
+  fs.writeFileSync(path.join(t.root, 'dns-fail'), '');  // USB LAN does not take its servers back
   fs.writeFileSync(path.join(t.root, 'calls.log'), '');
-  const r = t.run(['down']);
+  let r = t.run(['down']);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(t.read('dns/Wi-Fi'), "There aren't any DNS Servers set.\n");
-  assert.ok(!t.calls().some(l => l.startsWith('networksetup -setdnsservers USB LAN')), 'the gone service is not asked');
-  assert.ok(!t.exists('Library/Application Support/Novrin VPN/dns.saved'));
+  assert.ok(!t.calls().some(l => l.startsWith('networksetup -setdnsservers Ethernet')), 'the gone service is not asked');
+  assert.equal(t.read(saved), 'USB LAN\t1.1.1.1 8.8.8.8\n', 'only what did not go back is kept');
+  assert.equal(fs.statSync(path.join(t.root, saved)).mode & 0o777, 0o644);
+  fs.rmSync(path.join(t.root, 'dns-fail'));
+  fs.writeFileSync(path.join(t.root, 'dns/Wi-Fi'), '9.9.9.9\n');  // the person set Wi-Fi's DNS meanwhile
+  fs.writeFileSync(path.join(t.root, 'calls.log'), '');
+  r = t.run(['down']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(t.read('dns/USB LAN'), '1.1.1.1\n8.8.8.8\n');
+  assert.equal(t.read('dns/Wi-Fi'), '9.9.9.9\n', 'a service already put back is not set again');
+  assert.ok(!t.exists(saved), 'removed once everything left went back');
   t.done();
 });
 
-test("down signals the stats pid only while it is the helper's: a reused pid is left alone", async () => {
+test("down signals the stats pid only while it is the helper's (its user's, parent 1, novrin-vpn-helper): a reused pid is left alone", async () => {
   const t = setup();
-  for (const [argv0, mine] of [['some-other-app', false], ['novrin-vpn-helper', true]]) {
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (const [argv0, orphan, mine] of [['some-other-app', true, false], ['novrin-vpn-helper', false, false], ['novrin-vpn-helper', true, true]]) {
+    const what = `${argv0}${orphan ? ' (parent 1)' : ''}`;
     assert.equal(t.run(upArgs(t.conf)).status, 0);
-    const child = spawn('/bin/bash', ['-c', 'sleep 30; :', argv0], { stdio: 'ignore', detached: true });  // its own group: its sleep goes too
-    const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve(signal)));
-    fs.writeFileSync(path.join(t.root, 'var/run/novrin-vpn/stats.pid'), `pid=${child.pid}\n`);
+    let pid, child = null, exited = null;
+    if (orphan) {  // its parent exits at once, so launchd (pid 1) adopts it and reaps it
+      const o = spawnSync('/bin/bash', ['-c', `/bin/bash -c 'sleep 30; :' ${argv0} </dev/null >/dev/null 2>&1 & echo $!`], { encoding: 'utf8' });
+      pid = Number(o.stdout.trim());
+      for (let i = 0; i < 100 && spawnSync('/bin/ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim() !== '1'; i += 1) await new Promise(res => setTimeout(res, 20));
+    } else {
+      child = spawn('/bin/bash', ['-c', 'sleep 30; :', argv0], { stdio: 'ignore', detached: true });
+      exited = new Promise(resolve => child.on('exit', (code, signal) => resolve(signal)));
+      pid = child.pid;
+    }
+    fs.writeFileSync(path.join(t.root, 'var/run/novrin-vpn/stats.pid'), `pid=${pid}\n`);
     const r = t.run(['down']);
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(!t.exists('var/run/novrin-vpn/stats.pid'), `${argv0}: the record is removed`);
-    // A zombie still answers kill -0 until node reaps it: the exit event is what tells.
-    const signal = await Promise.race([exited, new Promise(res => setTimeout(() => res('still running'), 1000))]);
-    assert.equal(signal, mine ? 'SIGTERM' : 'still running', argv0);
-    if (!mine) { child.kill(); await exited; }
-    try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+    assert.ok(!t.exists('var/run/novrin-vpn/stats.pid'), `${what}: the record is removed`);
+    if (orphan) {
+      let gone = false;
+      for (let i = 0; i < 50 && !gone; i += 1) { await new Promise(res => setTimeout(res, 20)); gone = !alive(pid); }
+      assert.equal(gone, mine, what);
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    } else {
+      // A zombie still answers kill -0 until node reaps it: the exit event is what tells.
+      const signal = await Promise.race([exited, new Promise(res => setTimeout(() => res('still running'), 1000))]);
+      assert.equal(signal, 'still running', what);
+      child.kill(); await exited;
+    }
+    if (child) try { process.kill(-child.pid, 'SIGKILL'); } catch {}
   }
   t.done();
 });
