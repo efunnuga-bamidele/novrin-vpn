@@ -36,11 +36,18 @@
           <button id="repair" class="pill small" hidden>Restore network settings</button>
         </div>
         <div class="emblem" aria-hidden="true">
-          <i class="ring ring-1"></i><i class="ring ring-2"></i><i class="emblem-glow"></i>
-          <img id="globe" src="images/globe-off.svg" alt="">
+          <i class="ring ring-1"></i><i class="ring ring-2"></i>
+          <i class="ripple ripple-1"></i><i class="ripple ripple-2"></i><i class="ripple ripple-3"></i>
+          <i class="emblem-glow"></i>
+          <span class="globe"><img id="globe" src="images/globe-off.svg" alt=""><svg class="meridians" viewBox="0 0 200 200" aria-hidden="true"><path/><path/><path/><path/><path/><path/></svg></span>
         </div>
         <button id="round" class="round" data-mode="idle">
-          <i class="halo"></i><i class="ring-track"></i><span class="face"><span id="round-label">Connect</span></span>
+          <i class="halo"></i>
+          <svg class="ring-svg" viewBox="0 0 104 104" aria-hidden="true">
+            <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="ring-stop-0"/><stop offset="1" class="ring-stop-1"/></linearGradient></defs>
+            <circle class="ring-track" cx="52" cy="52" r="50.25"/><circle class="ring-arc" cx="52" cy="52" r="50.25" pathLength="1"/>
+          </svg>
+          <span class="face"><i class="face-bg face-idle"></i><i class="face-bg face-connecting"></i><i class="face-bg face-connected"></i><span id="round-label">Connect</span></span>
         </button>
       </section>
 
@@ -79,7 +86,7 @@
   <!-- ===== Menu-bar popover: compact ===== -->
   <div id="pop" class="pop" hidden>
     <header class="pop-head"><span class="brand">Novrin VPN</span><span id="pop-overline" class="pop-overline">Off</span></header>
-    <div class="pop-emblem" aria-hidden="true"><i class="emblem-glow"></i><img id="pop-globe" src="images/globe-off.svg" alt=""></div>
+    <div class="pop-emblem" aria-hidden="true"><i class="emblem-glow"></i><span class="globe"><img id="pop-globe" src="images/globe-off.svg" alt=""><svg class="meridians" viewBox="0 0 200 200" aria-hidden="true"><path/><path/><path/><path/><path/><path/></svg></span></div>
     <div class="pop-status" aria-live="polite">
       <p class="pop-line"><i id="pop-dot" class="dot" data-kind="off"></i><span id="pop-line">…</span></p>
       <p id="pop-sub" class="pop-sub"></p>
@@ -130,6 +137,7 @@
 
   <div id="drop" class="drop" hidden><p>Drop a .conf file to import it</p></div>
 
+  <script src="ui.js"></script>
   <script src="view.js"></script>
   <script src="app.js"></script>
 </body>

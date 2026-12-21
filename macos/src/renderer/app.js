@@ -1,11 +1,13 @@
 // The window and the popover over window.vpn (preload.js): invoke(action, args) → { ok, message,
 // cancelled, state }, onStatus(state) and pathForFile(file). What the lines say comes from view.js
-// (NovrinView); this file only puts it on the page and sends the actions. Original Novrin work.
+// (NovrinView); this file only puts it on the page and sends the actions. The motion's numbers come
+// from ui.js (window.ui). Original Novrin work.
 'use strict';
 const V = window.NovrinView;
+const U = window.ui;
 const $ = id => document.getElementById(id);
 const KIND = V.viewKind(location.search);
-const GLOBE = { off: 'images/globe-off.svg', connecting: 'images/globe.svg', connected: 'images/globe-connected.svg' };
+const GLOBE = { off: 'images/globe-off.svg', connecting: 'images/globe-turning.svg', connected: 'images/globe-connected.svg' };
 const SWATCH = { novrin: ['#4a6cf0', '#14a89a'], violet: ['#9d6bff', '#c026d3'], emerald: ['#34d399', '#0f766e'], ember: ['#fb923c', '#d97706'] };
 const nowSec = () => Date.now() / 1000;
 
@@ -49,6 +51,8 @@ function renderWindow(v) {
   $('hero').querySelector('.chip .dot').dataset.kind = h.mode === 'connected' ? 'ok' : h.mode === 'connecting' ? 'connecting' : 'off';
   text($('overline'), h.overline); text($('headline'), h.headline); text($('subline'), h.subline); text($('detail'), h.detail);
   setSrc($('globe'), GLOBE[h.mode]);
+  turnGlobe($('globe').parentElement, h.mode === 'connecting');
+  focusHero();
 
   const t = V.tiles(v);
   tileStatus($('tile-profiles'), t.profiles.status, t.profiles.kind);
@@ -67,7 +71,8 @@ function renderWindow(v) {
   const a = V.action(v);
   const round = $('round');
   round.dataset.mode = a.mode; round.dataset.action = a.action; round.disabled = a.disabled;
-  text($('round-label'), a.label);
+  round.style.setProperty('--progress', String(U.progress(a.mode)));
+  popLabel($('round-label'), a.label);
   const repair = $('repair');
   repair.hidden = !a.repair;
   repair.dataset.action = a.repair ? a.repair.action : ''; repair.disabled = !a.repair || a.repair.disabled;
@@ -82,6 +87,7 @@ function renderPopover(v) {
   $('pop').dataset.mode = h.mode;
   text($('pop-overline'), h.overline);
   setSrc($('pop-globe'), GLOBE[h.mode]);
+  turnGlobe($('pop-globe').parentElement, h.mode === 'connecting');
   $('pop-dot').dataset.kind = c.dot;
   text($('pop-line'), c.line); text($('pop-sub'), c.sub); text($('pop-detail'), c.detail); text($('pop-hint'), c.hint);
   const b = $('pop-action');
@@ -136,6 +142,48 @@ function renderSettings(v) {
   setSwitch($('login-switch'), v.settings.openAtLogin, false);
 }
 
+// --- Motion ----------------------------------------------------------------------------------------
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// The round's label pops in when its words change (RoundAction.qml:170-175).
+function popLabel(el, s) {
+  if (el.textContent === s) return;
+  const was = el.textContent;
+  el.textContent = s;
+  el.classList.toggle('long', !/\s/.test(s) && s.length >= 9);  // RoundAction.qml longWord: smaller, on one line
+  if (!was || was === '…') return;
+  el.classList.remove('pop-in'); void el.offsetWidth; el.classList.add('pop-in');
+}
+// The hero is the focus while connecting, connected or on Profiles (FullView.qml:37): it grows.
+function focusHero() {
+  const h = current && V.hero(current, nowSec());
+  $('app').dataset.focus = String(!!h && h.mode !== 'off' || $('sheet-profiles').open);
+}
+// While connecting the globe turns: its six meridians move round, a turn per TIMING.turn (GlobeEmblem.qml).
+const turning = new Set();
+let turnStart = 0, turnFrame = 0;
+function drawMeridians(globe, phase) {
+  const paths = globe.querySelectorAll('.meridians path');
+  U.meridians(phase).forEach((m, i) => {
+    paths[i].setAttribute('d', U.meridianPath(m, 100, 100, 62));
+    paths[i].setAttribute('stroke-opacity', (0.32 * m.opacity).toFixed(3));
+  });
+}
+function turnFrameStep(t) {
+  turnFrame = 0;
+  if (!turning.size) return;
+  if (!turnStart) turnStart = t;
+  const phase = still() ? 0 : U.phaseAt(t - turnStart);
+  for (const g of turning) drawMeridians(g, phase);
+  if (!still()) turnFrame = requestAnimationFrame(turnFrameStep);
+}
+function turnGlobe(globe, on) {
+  if (on === turning.has(globe)) return;
+  if (on) { turning.add(globe); globe.dataset.turning = ''; drawMeridians(globe, 0); }
+  else { turning.delete(globe); delete globe.dataset.turning; }
+  if (!turning.size) { turnStart = 0; if (turnFrame) cancelAnimationFrame(turnFrame); turnFrame = 0; }
+  else if (!turnFrame) turnFrame = requestAnimationFrame(turnFrameStep);
+}
+
 // --- Actions ---------------------------------------------------------------------------------------
 async function act(action, args) {
   let r;
@@ -161,6 +209,7 @@ function openPage(page) {
   for (const id of ['sheet-profiles', 'sheet-settings']) if ($(id).open) $(id).close();
   if (page === 'profiles') $('sheet-profiles').showModal();
   if (page === 'settings') $('sheet-settings').showModal();
+  if (KIND === 'main') focusHero();
   for (const b of document.querySelectorAll('.rail-btn')) {
     if (b.dataset.open === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
