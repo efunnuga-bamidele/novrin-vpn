@@ -1,0 +1,14 @@
+{
+  "name": "novrin-vpn-mac",
+  "productName": "Novrin VPN",
+  "version": "2.0.1",
+  "description": "Connect your Mac to your own Novrin VPN server",
+  "author": "BJTM Technologies",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {}
+}
