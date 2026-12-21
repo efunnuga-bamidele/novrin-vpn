@@ -59,12 +59,19 @@ test('hero: off with the kill switch on says the internet is blocked', () => {
 });
 
 test('action: Connect needs a profile and no change under way; Disconnect while connected', () => {
-  assert.deepEqual(V.action(state()), { mode: 'idle', label: 'Connect', action: 'connect', disabled: false });
+  assert.deepEqual(V.action(state()), { mode: 'idle', label: 'Connect', action: 'connect', disabled: false, repair: null });
   assert.equal(V.action(state({ profiles: [] })).disabled, true);
   assert.equal(V.action(state({ busy: 'killswitch' })).disabled, true);
-  assert.deepEqual(V.action(state({ busy: 'connect', target: 'home' })), { mode: 'connecting', label: 'Connecting…', action: '', disabled: true });
-  assert.deepEqual(V.action(state({ status: UP })), { mode: 'connected', label: 'Disconnect', action: 'disconnect', disabled: false });
-  assert.deepEqual(V.action(state({ status: UP, busy: 'disconnect' })), { mode: 'connected', label: 'Disconnecting…', action: 'disconnect', disabled: true });
+  assert.deepEqual(V.action(state({ busy: 'connect', target: 'home' })), { mode: 'connecting', label: 'Connecting…', action: '', disabled: true, repair: null });
+  assert.deepEqual(V.action(state({ status: UP })), { mode: 'connected', label: 'Disconnect', action: 'disconnect', disabled: false, repair: null });
+  assert.deepEqual(V.action(state({ status: UP, busy: 'disconnect' })), { mode: 'connected', label: 'Disconnecting…', action: 'disconnect', disabled: true, repair: null });
+});
+test('action: "Restore network settings" while off with saved DNS servers, never while connected', () => {
+  const saved = s => ({ ...s, dnsSaved: true });
+  assert.deepEqual(V.action(state({ status: saved(OFF) })).repair, { label: 'Restore network settings', action: 'repair', disabled: false });
+  assert.deepEqual(V.action(state({ status: saved(OFF), busy: 'repair' })).repair, { label: 'Restoring…', action: 'repair', disabled: true });
+  assert.equal(V.action(state({ status: saved(UP) })).repair, null);
+  assert.equal(V.action(state()).repair, null);
 });
 
 test('tiles: profile count, kill switch, last profile', () => {

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const pf = require('../src/core/pf');
 const { PRIV, PUB } = require('./fixtures');
 
@@ -98,9 +98,53 @@ test('down: DNS, server route and tunnel back as they were', () => {
   assert.ok(c.includes('networksetup -setdnsservers Wi-Fi Empty'));
   assert.ok(c.includes('networksetup -setdnsservers USB LAN 1.1.1.1 8.8.8.8'));
   assert.ok(c.includes('route -q -n delete -inet 203.0.113.7'));
-  for (const gone of ['var/run/wireguard/utun9.sock', 'var/run/novrin-vpn/state', 'var/run/novrin-vpn/stats', 'var/run/novrin-vpn/dns.saved']) {
+  for (const gone of ['var/run/wireguard/utun9.sock', 'var/run/novrin-vpn/state', 'var/run/novrin-vpn/stats', 'Library/Application Support/Novrin VPN/dns.saved']) {
     assert.ok(!t.exists(gone), gone);
   }
+  t.done();
+});
+
+// networksetup that keeps each service's DNS servers (in dns/<service>), as macOS does across a restart.
+function statefulDns(t) {
+  fs.writeFileSync(path.join(t.root, 'stubs', 'networksetup'), `#!/bin/bash
+echo "networksetup $*" >> "${t.root}/calls.log"
+f="${t.root}/dns/$2"
+case "$1" in
+  -listallnetworkservices) printf 'An asterisk (*) denotes that a network service is disabled.\\nWi-Fi\\n*Old VPN\\nUSB LAN\\n' ;;
+  -getdnsservers) if [[ -f "$f" ]]; then cat "$f"; elif [[ "$2" == Wi-Fi ]]; then echo "There aren't any DNS Servers set on Wi-Fi."; else printf '1.1.1.1\\n8.8.8.8\\n'; fi ;;
+  -setdnsservers) [[ -e "${t.root}/dns-fail" && "$2" == "USB LAN" ]] && exit 1; mkdir -p "${t.root}/dns"; shift 2; if [[ "$1" == Empty ]]; then echo "There aren't any DNS Servers set." > "$f"; else printf '%s\\n' "$@" > "$f"; fi ;;
+esac
+exit 0
+`, { mode: 0o755 });
+}
+
+test('DNS after a restart: the next up puts back the saved servers before saving them again, and down restores them', () => {
+  const t = setup();
+  statefulDns(t);
+  assert.equal(t.run(upArgs(t.conf)).status, 0);
+  assert.equal(t.read('dns/USB LAN'), '10.8.0.1\n');
+  fs.rmSync(path.join(t.root, 'var/run'), { recursive: true, force: true });  // macOS empties /var/run at boot
+  let r = t.run(upArgs(t.conf));
+  assert.equal(r.status, 0, r.stderr);
+  r = t.run(['down']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(t.read('dns/USB LAN'), '1.1.1.1\n8.8.8.8\n');
+  assert.equal(t.read('dns/Wi-Fi'), "There aren't any DNS Servers set.\n");
+  assert.ok(!t.exists('Library/Application Support/Novrin VPN/dns.saved'));
+  t.done();
+});
+
+test('DNS servers that do not go back: the saved copy is kept, and the next down (the repair) puts them back', () => {
+  const t = setup();
+  statefulDns(t);
+  assert.equal(t.run(upArgs(t.conf)).status, 0);
+  fs.writeFileSync(path.join(t.root, 'dns-fail'), '');
+  assert.equal(t.run(['down']).status, 0);
+  assert.ok(t.exists('Library/Application Support/Novrin VPN/dns.saved'), 'kept while a service still has the tunnel DNS');
+  fs.rmSync(path.join(t.root, 'dns-fail'));
+  assert.equal(t.run(['down']).status, 0);
+  assert.equal(t.read('dns/USB LAN'), '1.1.1.1\n8.8.8.8\n');
+  assert.ok(!t.exists('Library/Application Support/Novrin VPN/dns.saved'));
   t.done();
 });
 
@@ -112,6 +156,47 @@ test('a profile WireGuard refuses: the error hides the key and the tunnel is tak
   assert.match(r.stderr, /WireGuard refused the profile: .*\[hidden\]/);
   assert.ok(!r.stderr.includes(PRIV) && !r.stdout.includes(PRIV));
   assert.ok(!t.exists('var/run/wireguard/utun9.sock') && !t.exists('var/run/novrin-vpn/state'));
+  t.done();
+});
+
+test('a tunnel that names no interface, or a record that cannot be written: the new utun is taken down', () => {
+  for (const kind of ['bad-name', 'no-record']) {
+    const t = setup();
+    // wireguard-go makes utun9's socket but names something else; or records can no longer be made.
+    const wg = path.join(t.root, 'bin', 'wireguard-go');
+    fs.writeFileSync(wg, kind === 'bad-name'
+      ? `#!/bin/bash\nmkdir -p "${t.root}/var/run/wireguard"; echo 'utun9;id' > "$WG_TUN_NAME_FILE"; : > "${t.root}/var/run/wireguard/utun9.sock"\n`
+      : `#!/bin/bash\nmkdir -p "${t.root}/var/run/wireguard"; echo utun9 > "$WG_TUN_NAME_FILE"; : > "${t.root}/var/run/wireguard/utun9.sock"; : > "${t.root}/no-records"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(t.root, 'stubs', 'mktemp'), `#!/bin/bash
+[[ -e "${t.root}/no-records" && "$1" == *"/.rec."* ]] && exit 1
+exec /usr/bin/mktemp "$@"
+`, { mode: 0o755 });
+    const r = t.run(upArgs(t.conf));
+    assert.equal(r.status, 1, `${kind}: ${r.stderr}`);
+    assert.match(r.stderr, kind === 'bad-name' ? /did not say its interface/ : /could not write the tunnel's record/);
+    assert.ok(t.exists('var/run/novrin-vpn') && !t.exists('var/run/wireguard/utun9.sock'), `${kind}: wireguard-go's socket is removed, so it stops`);
+    assert.ok(!t.exists('var/run/novrin-vpn/state'));
+    t.done();
+  }
+});
+
+test('killed while it looks up a server name: root DNS is shut again', async () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
+  fs.writeFileSync(path.join(t.root, 'stubs', 'dig'), `#!/bin/bash\n: > "${t.root}/dig-started"\nsleep 30\n`, { mode: 0o755 });
+  const child = spawn('/bin/bash', [HELPER, ...upArgs(t.conf)], { detached: true, stdio: 'ignore',
+    env: { PATH: `${path.join(t.root, 'stubs')}:/usr/bin:/bin`, HOME: t.root, NOVRIN_VPN_TEST_ROOT: t.root } });
+  const exited = new Promise(resolve => child.on('exit', resolve));
+  for (let i = 0; i < 200 && !t.exists('dig-started'); i += 1) await new Promise(res => setTimeout(res, 50));
+  assert.ok(t.exists('dig-started'), 'dig ran');
+  assert.ok(t.read('pf.loaded').includes(pf.RESOLVE_RULE), 'root DNS is let out while dig runs');
+  process.kill(-child.pid, 'SIGTERM');
+  const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 10000);
+  await exited;
+  clearTimeout(timer);
+  assert.ok(!t.read('pf.loaded').includes(pf.RESOLVE_RULE), 'the rules loaded last have no DNS exception');
   t.done();
 });
 

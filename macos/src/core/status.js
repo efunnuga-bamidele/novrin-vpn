@@ -1,6 +1,7 @@
 'use strict';
 // The helper's records in /var/run/novrin-vpn (root-owned, readable by all): state (the tunnel),
-// stats (handshake and transfer, no keys) and killswitch (loaded|off).
+// stats (handshake and transfer, no keys) and killswitch (loaded|off). In supportDir (root-owned,
+// readable by all) dns.saved is there while DNS servers the helper set are still to be put back.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -15,7 +16,7 @@ function keyValues(text) {
 function readKv(file) { try { return keyValues(fs.readFileSync(file, 'utf8')); } catch { return {}; } }
 
 // ifaceUp(name) -> bool says whether the tunnel's interface still exists.
-function read(runDir, ifaceUp) {
+function read(runDir, ifaceUp, supportDir) {
   const state = readKv(path.join(runDir, 'state'));
   const stats = readKv(path.join(runDir, 'stats'));
   const ks = readKv(path.join(runDir, 'killswitch'));
@@ -31,6 +32,7 @@ function read(runDir, ifaceUp) {
     rx: up ? num(stats.rx) : null,
     tx: up ? num(stats.tx) : null,
     killswitch: ks.state === 'loaded' ? 'on' : 'off',
+    dnsSaved: !!supportDir && fs.existsSync(path.join(supportDir, 'dns.saved')),
   };
 }
 function bytes(n) {

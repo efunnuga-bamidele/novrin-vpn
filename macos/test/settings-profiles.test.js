@@ -52,7 +52,12 @@ test('status: connected only while the tunnel interface is there', () => {
   fs.writeFileSync(path.join(d, 'stats'), 'handshake=150\nrx=2048\ntx=10\n');
   fs.writeFileSync(path.join(d, 'killswitch'), 'state=loaded\n');
   const s = status.read(d, i => i === 'utun7');
-  assert.deepEqual(s, { state: 'connected', profile: 'home', server: 'home.duckdns.org:51820', iface: 'utun7', since: 100, handshake: 150, rx: 2048, tx: 10, killswitch: 'on' });
+  assert.deepEqual(s, { state: 'connected', profile: 'home', server: 'home.duckdns.org:51820', iface: 'utun7', since: 100, handshake: 150, rx: 2048, tx: 10, killswitch: 'on', dnsSaved: false });
+  const support = tmp();
+  assert.equal(status.read(d, () => false, support).dnsSaved, false);
+  fs.writeFileSync(path.join(support, 'dns.saved'), 'Wi-Fi\tEmpty\n');
+  assert.equal(status.read(d, () => false, support).dnsSaved, true, "the helper's saved DNS servers are still to be put back");
+  fs.rmSync(support, { recursive: true });
   assert.equal(status.read(d, () => false).state, 'disconnected');
   assert.equal(status.bytes(2048), '2.0 KB');
   assert.equal(status.ago(90, 100), '10 s ago');

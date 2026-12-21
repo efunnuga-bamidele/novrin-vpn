@@ -26,6 +26,7 @@ function view({ status, busy = '', target = '', profiles = [], settings, message
     rxText: connected ? bytes(status.rx) : '',
     txText: connected ? bytes(status.tx) : '',
     killswitch: status.killswitch,
+    dnsSaved: !!status.dnsSaved,  // DNS servers still to be put back (after a restart or a crash while off)
     profiles: profiles.map(p => ({ name: p.name, endpoint: p.endpoint })),
     connectProfile: pickProfile(names, settings),
     settings: { ...settings },

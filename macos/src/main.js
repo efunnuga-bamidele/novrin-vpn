@@ -16,6 +16,7 @@ const { ProfileStore } = require('./core/profiles');
 const A = require('./core/appstate');
 
 const STATUS_DIR = '/var/run/novrin-vpn';
+const SUPPORT_DIR = '/Library/Application Support/Novrin VPN';  // the helper's dns.saved
 const ASSETS = path.join(__dirname, '..', 'assets');
 const HELPER = app.isPackaged ? path.join(process.resourcesPath, 'novrin-vpn-helper') : path.join(__dirname, '..', 'resources', 'novrin-vpn-helper');
 let runDir, settingsFile, profiles, settings;
@@ -40,7 +41,7 @@ function publish(patch = {}) {
   schedule(v.state);
   return v;
 }
-function refresh() { now.status = status.read(STATUS_DIR, ifaceUp); return publish(); }
+function refresh() { now.status = status.read(STATUS_DIR, ifaceUp, SUPPORT_DIR); return publish(); }
 function schedule(state) {
   const want = A.shouldPoll({ windowOpen: windows().some(w => w.isVisible()), state });
   if (want && !poller) poller = setInterval(refresh, 2000);
@@ -106,6 +107,8 @@ const ACTIONS = {
     });
   },
   disconnect: () => busyWith('disconnect', '', async () => { await admin(helper.downArgs()); return { message: 'Disconnected.' }; }),
+  // DNS servers left from a tunnel (a restart or a crash while connected): down puts them back.
+  repair: () => busyWith('repair', '', async () => { await admin(helper.downArgs()); return { message: 'Network settings restored.' }; }),
   killswitch(args) {
     const on = bool(args && args.on);
     return busyWith('killswitch', '', async () => {
@@ -197,6 +200,7 @@ else {
         { label: 'Open Novrin VPN', click: showMain },
         v.state === 'off' ? { label: 'Connect', enabled: !!v.connectProfile && !now.busy, click: () => run('connect') }
           : { label: 'Disconnect', enabled: !now.busy, click: () => run('disconnect') },
+        ...(v.state === 'off' && v.dnsSaved ? [{ label: 'Restore network settings', enabled: !now.busy, click: () => run('repair') }] : []),
         { type: 'separator' }, { label: 'Quit Novrin VPN', role: 'quit' }]));
     });
     refresh();

@@ -68,6 +68,10 @@ function renderWindow(v) {
   const round = $('round');
   round.dataset.mode = a.mode; round.dataset.action = a.action; round.disabled = a.disabled;
   text($('round-label'), a.label);
+  const repair = $('repair');
+  repair.hidden = !a.repair;
+  repair.dataset.action = a.repair ? a.repair.action : ''; repair.disabled = !a.repair || a.repair.disabled;
+  if (a.repair) text(repair, a.repair.label);
 
   renderProfiles(v);
   renderSettings(v);
@@ -182,6 +186,7 @@ $('login-switch').onclick = () => act('settings', { openAtLogin: $('login-switch
 const runAction = b => () => { if (b.dataset.action) act(b.dataset.action, {}); };
 $('round').onclick = runAction($('round'));
 $('pop-action').onclick = runAction($('pop-action'));
+$('repair').onclick = runAction($('repair'));
 $('pop-open').onclick = () => act('openWindow');
 $('pop-quit').onclick = () => act('quit');
 // Arrow keys move between the colour swatches (a radio group).

@@ -16,6 +16,8 @@ test('view: off when nothing is up and nothing is happening', () => {
   assert.equal(v.profile, ''); assert.equal(v.server, ''); assert.equal(v.handshakeText, ''); assert.equal(v.rx, null);
   assert.equal(v.connectProfile, 'work');
   assert.deepEqual(v.profiles, PROFILES);
+  assert.equal(v.dnsSaved, false);
+  assert.equal(view({ status: { ...OFF, dnsSaved: true }, profiles: PROFILES, settings: SETTINGS }).dnsSaved, true, 'saved DNS servers reach the pages');
 });
 test('view: connecting while the helper runs, with the target profile and its server', () => {
   const v = view({ status: OFF, busy: 'connect', target: 'home', profiles: PROFILES, settings: SETTINGS, now: 1000 });

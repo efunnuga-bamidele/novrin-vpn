@@ -39,7 +39,7 @@ function upArgs(opts) {
   for (const e of opts.endpoints) args.push('--endpoint', checkEndpoint(e));
   return args;
 }
-const downArgs = () => ['down'];
+const downArgs = () => ['down'];  // also the repair: with no tunnel, it puts back saved DNS servers
 const killswitchOnArgs = (rulesPath, uid) => ['killswitch-on', '--rules', checkPath(rulesPath), '--uid', checkUid(uid)];
 const killswitchOffArgs = () => ['killswitch-off'];
 

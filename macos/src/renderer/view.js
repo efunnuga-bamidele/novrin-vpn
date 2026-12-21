@@ -51,13 +51,16 @@
   }
 
   // The round action (and the popover's pill): what it says, what it does, whether it can be pressed.
+  // repair: the window's "Restore network settings" button, while off with DNS servers left to put back.
   function action(v) {
-    if (v.state === 'connecting') return { mode: 'connecting', label: 'Connecting…', action: '', disabled: true };
+    if (v.state === 'connecting') return { mode: 'connecting', label: 'Connecting…', action: '', disabled: true, repair: null };
     if (v.state === 'connected') {
       const stopping = v.busy === 'disconnect';
-      return { mode: 'connected', label: stopping ? 'Disconnecting…' : 'Disconnect', action: 'disconnect', disabled: !!v.busy };
+      return { mode: 'connected', label: stopping ? 'Disconnecting…' : 'Disconnect', action: 'disconnect', disabled: !!v.busy, repair: null };
     }
-    return { mode: 'idle', label: 'Connect', action: 'connect', disabled: !!v.busy || !v.connectProfile };
+    const repair = v.dnsSaved
+      ? { label: v.busy === 'repair' ? 'Restoring…' : 'Restore network settings', action: 'repair', disabled: !!v.busy } : null;
+    return { mode: 'idle', label: 'Connect', action: 'connect', disabled: !!v.busy || !v.connectProfile, repair };
   }
 
   // The four tiles of Home.

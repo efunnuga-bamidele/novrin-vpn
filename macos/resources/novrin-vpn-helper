@@ -8,7 +8,8 @@
 #                     root, with dig), the addresses, a host route to each server
 #                     through the old gateway, the routes (0.0.0.0/0 as 0.0.0.0/1 + 128.0.0.0/1, ::/0
 #                     as ::/1 + 8000::/1), and the DNS servers on every network service (put back on down)
-#   down              take the tunnel down and put the DNS servers back
+#   down              take the tunnel down and put the DNS servers back; with no tunnel (after a restart
+#                     or a crash), it only puts back DNS servers an earlier up saved
 #   killswitch-on --rules FILE --uid N
 #                     load the app's pf rules into the anchor com.apple/100.org.novrin.vpn, enable pf, and
 #                     install a LaunchDaemon (and a root-owned copy of this helper) that loads them at boot
@@ -16,6 +17,8 @@
 #   restore           at boot (the LaunchDaemon): load the saved rules again
 # FILE is the app's, in a folder its user can write; N is that user's uid (the file's owner).
 # Records for the app (readable by all, never a key) in /var/run/novrin-vpn: state, stats, killswitch.
+# The DNS servers each service had are saved in SUPPORT (it outlasts a restart, as networksetup's
+# changes do); the app reads that dns.saved is there to offer putting them back.
 # Exit status: 0 done, 1 failed or refused, 2 usage.
 set -u
 umask 022
@@ -34,6 +37,7 @@ if [[ -n "${ROOT}" ]]; then BIN="${ROOT}/bin"; fi
 RUN="${ROOT}/var/run/novrin-vpn"
 WG_RUN="${ROOT}/var/run/wireguard"
 SUPPORT="${ROOT}/Library/Application Support/Novrin VPN"
+DNS_SAVED="${SUPPORT}/dns.saved"
 LABEL=org.novrin.vpn.killswitch
 DAEMON_DIR="${ROOT}/Library/LaunchDaemons"
 DAEMON="${DAEMON_DIR}/${LABEL}.plist"
@@ -46,6 +50,7 @@ SESSION_MARK='# session rules (the tunnel), added by the helper'
 # root's own DNS let out (dig runs as root; macOS's resolver for apps, mDNSResponder, does not).
 RESOLVE_RULE='pass out quick proto { udp tcp } from any to any port 53 user root'
 RESOLVING=""
+TUN_IFACE=""  # the utun this run started, for tunnel_down before (or without) the state record
 
 NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'
 HOST_RE='^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9][0-9]{0,4}$'
@@ -133,7 +138,12 @@ remove_temps() {
     local f
     for f in ${TEMPS[@]+"${TEMPS[@]}"}; do remove_in "${RUN}" "${f##*/}"; done
 }
-trap remove_temps EXIT
+on_exit() {  # however the helper ends: root's DNS shut again if it was let out, the copies deleted
+    if [[ -n "${RESOLVING}" ]]; then RESOLVING=""; pf_reload_if_on; fi
+    remove_temps
+}
+trap on_exit EXIT
+trap 'exit 1' INT TERM HUP
 copy_fd9() {  # INODE UID: the file open on fd 9, checked, copied to TMP
     local st ino owner rest
     st="$(/usr/bin/stat -L -f '%i %u %HT %z' /dev/fd/9 2>/dev/null)" || return 1
@@ -157,28 +167,34 @@ take_input() {  # PATH UID: sets TMP to the root-only copy
 
 # --- DNS --------------------------------------------------------------------------------------
 services() { networksetup -listallnetworkservices 2>/dev/null | sed '1d' | grep -v '^\*'; }
-dns_set() {  # IP...: on every network service; what each had is saved first
+dns_set() {  # IP...: on every network service; what each had is saved first, unless a saved copy is still there
     local svc cur
-    : > "${RUN}/dns.saved" || return 1
-    while IFS= read -r svc; do
-        [[ -n "${svc}" ]] || continue
-        cur="$(networksetup -getdnsservers "${svc}" 2>/dev/null | tr '\n' ' ')"
-        cur="${cur% }"
-        [[ "${cur}" =~ ^[0-9A-Fa-f:.\ ]+$ ]] || cur=Empty  # "There aren't any DNS Servers set on ..."
-        printf '%s\t%s\n' "${svc}" "${cur}" >> "${RUN}/dns.saved"
+    local -a svcs=()
+    while IFS= read -r svc; do [[ -n "${svc}" ]] && svcs+=("${svc}"); done < <(services)
+    if [[ ! -f "${DNS_SAVED}" ]]; then
+        mkdir -p "${SUPPORT}" || return 1
+        { for svc in ${svcs[@]+"${svcs[@]}"}; do
+              cur="$(networksetup -getdnsservers "${svc}" 2>/dev/null | tr '\n' ' ')"
+              cur="${cur% }"
+              [[ "${cur}" =~ ^[0-9A-Fa-f:.\ ]+$ ]] || cur=Empty  # "There aren't any DNS Servers set on ..."
+              printf '%s\t%s\n' "${svc}" "${cur}"
+          done > "${DNS_SAVED}.new" && chmod 0644 "${DNS_SAVED}.new" && mv -f "${DNS_SAVED}.new" "${DNS_SAVED}"; } \
+            || { remove_in "${SUPPORT}" dns.saved.new; return 1; }
+    fi
+    for svc in ${svcs[@]+"${svcs[@]}"}; do
         networksetup -setdnsservers "${svc}" "$@" >/dev/null 2>&1 || err "could not set the DNS servers of ${svc}"
-    done < <(services)
+    done
 }
-dns_restore() {
-    local svc cur
+dns_restore() {  # the saved DNS servers back; the saved copy is deleted only once every service took them
+    local svc cur ok=1
     local -a servers
-    [[ -f "${RUN}/dns.saved" ]] || return 0
+    [[ -f "${DNS_SAVED}" ]] || return 0
     while IFS=$'\t' read -r svc cur; do
         [[ -n "${svc}" ]] || continue
         read -r -a servers <<< "${cur:-Empty}"
-        networksetup -setdnsservers "${svc}" "${servers[@]}" >/dev/null 2>&1 || err "could not put back the DNS servers of ${svc}"
-    done < "${RUN}/dns.saved"
-    remove_in "${RUN}" dns.saved
+        networksetup -setdnsservers "${svc}" "${servers[@]}" >/dev/null 2>&1 || { err "could not put back the DNS servers of ${svc}"; ok=""; }
+    done < "${DNS_SAVED}"
+    if [[ -n "${ok}" ]]; then remove_in "${SUPPORT}" dns.saved; fi
 }
 
 # --- pf (the kill switch) ---------------------------------------------------------------------
@@ -283,6 +299,7 @@ gateway() {  # inet|inet6: the default route's gateway now (before the tunnel's 
 tunnel_down() {
     local iface ep pid
     iface="$(state_get iface | head -n 1)"
+    if [[ -z "${iface}" ]]; then iface="${TUN_IFACE}"; fi
     dns_restore
     while IFS= read -r ep; do
         if is_v4 "${ep}"; then route -q -n delete -inet "${ep}" >/dev/null 2>&1
@@ -296,6 +313,17 @@ tunnel_down() {
     pf_reload_if_on
     return 0
 }
+new_tun() {  # BEFORE: the one utun whose socket is in WG_RUN now and was not in BEFORE
+    local f name found=""
+    for f in "${WG_RUN}"/utun*.sock; do
+        [[ -e "${f}" ]] || continue
+        name="${f##*/}"; name="${name%.sock}"
+        [[ "${name}" =~ ${IFACE_RE} ]] || continue
+        if ! grep -qx -- "${name}" <<< "$1"; then [[ -z "${found}" ]] || return 1; found="${name}"; fi
+    done
+    [[ -n "${found}" ]] && echo "${found}"
+}
+tun_socks() { local f; for f in "${WG_RUN}"/utun*.sock; do [[ -e "${f}" ]] && { f="${f##*/}"; echo "${f%.sock}"; }; done; return 0; }
 resolve_name() {  # NAME: its first IPv4 (else IPv6) address, asked by dig as root
     local type ip
     for type in A AAAA; do
@@ -317,7 +345,7 @@ stats_once() {  # IFACE: the handshake time and bytes, never a key
 }
 fail() { err "$1"; tunnel_down; exit 1; }
 tunnel_up() {
-    local profile="" server="" conf="" uid="" mtu=1420 iface gw4 gw6 a r e ip out host names=0 pairs=""
+    local profile="" server="" conf="" uid="" mtu=1420 iface gw4 gw6 a r e ip out host names=0 pairs="" before
     local -a addrs=() dns=() routes=() endpoints=() resolved=()
     while [[ $# -gt 0 ]]; do
         [[ $# -ge 2 ]] || usage
@@ -341,6 +369,7 @@ tunnel_up() {
     take_input "${conf}" "${uid}" || { err "the tunnel file is not valid"; exit 1; }
     conf="${TMP}"  # the root-only copy, from here on
     if [[ -f "${RUN}/state" ]]; then tunnel_down; fi  # one tunnel at a time
+    dns_restore  # DNS servers left from a tunnel before a restart or a crash go back before they are saved again
     # Server names become addresses here; with the kill switch on, root's DNS is let out meanwhile.
     for e in "${endpoints[@]}"; do host="${e%:*}"; [[ "${host}" == \[*\] ]] || is_v4 "${host}" || names=1; done
     if [[ "${names}" -eq 1 && -f "${SUPPORT}/killswitch.pf" ]]; then RESOLVING=1; pf_reload_if_on; fi
@@ -355,12 +384,15 @@ tunnel_up() {
     [[ ${#resolved[@]} -eq ${#endpoints[@]} ]] || { err "the server's address could not be found: is the name right, and are you online?"; exit 1; }
     { mkdir -p "${RUN}" "${WG_RUN}" && chmod 0755 "${RUN}"; } || exit 1
     remove_in "${RUN}" tun.name
+    before="$(tun_socks)"
     WG_TUN_NAME_FILE="${RUN}/tun.name" "${BIN}/wireguard-go" utun >/dev/null 2>&1 || { err "the tunnel could not start"; exit 1; }
     iface="$(cat "${RUN}/tun.name" 2>/dev/null)"
-    [[ "${iface}" =~ ${IFACE_RE} ]] || { err "the tunnel did not say its interface"; exit 1; }
+    # From here a failure takes down what started: the utun it named, else the one whose socket is new.
+    if [[ ! "${iface}" =~ ${IFACE_RE} ]]; then TUN_IFACE="$(new_tun "${before}")"; fail "the tunnel did not say its interface"; fi
+    TUN_IFACE="${iface}"
     gw4="$(gateway inet)"; gw6="$(gateway inet6)"
     { echo "iface=${iface}"; echo "profile=${profile}"; echo "server=${server}"; echo "since=$(date +%s)"
-      for e in "${resolved[@]}"; do echo "endpoint=${e}"; done; } | record state || exit 1
+      for e in "${resolved[@]}"; do echo "endpoint=${e}"; done; } | record state || fail "could not write the tunnel's record"
     pf_reload_if_on  # the kill switch lets the servers and the tunnel through before the handshake
     { new_temp && with_addresses "${conf}" "${pairs}" > "${TMP}"; } || fail "could not write the tunnel file"
     out="$("${BIN}/wg" setconf "${iface}" "${TMP}" 2>&1)" || fail "WireGuard refused the profile: $(redact <<< "${out}")"
@@ -384,7 +416,7 @@ tunnel_up() {
         if is_v4 "${r%/*}"; then route -q -n add -inet "${r}" -interface "${iface}" >/dev/null || fail "could not add the route ${r}"
         else route -q -n add -inet6 "${r}" -interface "${iface}" >/dev/null || fail "could not add the route ${r}"; fi
     done
-    if [[ ${#dns[@]} -gt 0 ]]; then dns_set "${dns[@]}"; fi
+    if [[ ${#dns[@]} -gt 0 ]]; then dns_set "${dns[@]}" || fail "could not save the DNS servers to put back later"; fi
     stats_once "${iface}"
     # Handshake and transfer for the app every 5 s while the tunnel's socket is there.
     ( while [[ -S "${WG_RUN}/${iface}.sock" ]]; do sleep 5; stats_once "${iface}"; done ) </dev/null >/dev/null 2>&1 &
