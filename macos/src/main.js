@@ -99,7 +99,7 @@ const ACTIONS = {
     const c = profiles.read(n);
     return busyWith('connect', n, async () => {
       await withPrivateFile('setconf.conf', conf.setconfText(c), confPath => admin(helper.upArgs({
-        profile: n, server: conf.summary(c).endpoint, confPath, addresses: c.interface.addresses, dns: c.interface.dns,
+        profile: n, server: conf.summary(c).endpoint, confPath, uid: process.getuid(), addresses: c.interface.addresses, dns: c.interface.dns,
         mtu: c.interface.mtu, routes: conf.routes(c).routes, endpoints: conf.endpoints(c) })));
       settings = S.save(settingsFile, { ...settings, lastProfile: n });
       return { message: `Connected to ${n}.` };
@@ -109,7 +109,7 @@ const ACTIONS = {
   killswitch(args) {
     const on = bool(args && args.on);
     return busyWith('killswitch', '', async () => {
-      if (on) await withPrivateFile('killswitch.rules', pf.rules(), rulesPath => admin(helper.killswitchOnArgs(rulesPath)));
+      if (on) await withPrivateFile('killswitch.rules', pf.rules(), rulesPath => admin(helper.killswitchOnArgs(rulesPath, process.getuid())));
       else await admin(helper.killswitchOffArgs());
       return { message: on ? 'Kill switch on: nothing leaves outside the tunnel.' : 'Kill switch off.' };
     });

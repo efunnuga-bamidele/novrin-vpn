@@ -13,6 +13,7 @@ const { PRIV, PUB } = require('./fixtures');
 
 const HELPER = path.join(__dirname, '..', 'resources', 'novrin-vpn-helper');
 if (process.getuid && process.getuid() === 0) throw new Error('these tests never run as root');
+const UID = String(process.getuid());
 
 function setup() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'novrin-vpn-helper-')));
@@ -55,7 +56,7 @@ esac`);
   const done = () => fs.rmSync(root, { recursive: true, force: true });
   return { root, conf, run, calls, read, exists, done };
 }
-const upArgs = conf => ['up', '--profile', 'home', '--server', 'home.duckdns.org:51820', '--conf', conf,
+const upArgs = (conf, uid = UID) => ['up', '--profile', 'home', '--server', 'home.duckdns.org:51820', '--conf', conf, '--uid', uid,
   '--addr', '10.8.0.2/32', '--addr', 'fd08::2/128', '--dns', '10.8.0.1', '--route', '0.0.0.0/1', '--route', '128.0.0.0/1',
   '--route', '::/1', '--route', '8000::/1', '--endpoint', 'home.duckdns.org:51820'];
 
@@ -115,7 +116,7 @@ test('a server name that does not resolve: nothing starts, and root DNS is shut 
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
-  assert.equal(t.run(['killswitch-on', '--rules', rules]).status, 0);
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
   fs.writeFileSync(path.join(t.root, 'dig-fail'), '');
   const r = t.run(upArgs(t.conf));
   assert.equal(r.status, 1);
@@ -130,8 +131,9 @@ test('arguments that could inject anything are refused before any command runs',
   const t = setup();
   const swap = (i, v) => { const a = upArgs(t.conf); a[i] = v; return a; };
   for (const [args, code] of [[swap(2, 'x;id'), 2], [swap(4, 'a b:1'), 2], [swap(6, 'tunnel.conf'), 1], [swap(6, `${t.root}/../x`), 1],
-    [swap(8, '10.8.0.2/33'), 2], [swap(8, '$(id)/32'), 2], [swap(12, '10.8.0.1;id'), 2], [swap(14, '0.0.0.0'), 2],
-    [swap(22, 'bad host;id:51820'), 2], [swap(22, '-x:51820'), 2], [swap(22, '1.2.3.4:0'), 2], [['up', '--bogus', 'x'], 2], [['down', 'x'], 2], [['nope'], 2]]) {
+    [swap(8, '501;id'), 2], [swap(8, '-1'), 2], [swap(10, '10.8.0.2/33'), 2], [swap(10, '$(id)/32'), 2], [swap(14, '10.8.0.1;id'), 2], [swap(16, '0.0.0.0'), 2],
+    [swap(24, 'bad host;id:51820'), 2], [swap(24, '-x:51820'), 2], [swap(24, '1.2.3.4:0'), 2], [['up', '--bogus', 'x'], 2], [['down', 'x'], 2], [['nope'], 2],
+    [['killswitch-on', '--rules', t.conf], 2], [['killswitch-on', '--rules', t.conf, '--uid', 'x'], 2]]) {
     const r = t.run(args);
     assert.equal(r.status, code, `${args.join(' ')}: ${r.stderr}`);
   }
@@ -145,7 +147,7 @@ test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunne
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
-  let r = t.run(['killswitch-on', '--rules', rules]);
+  let r = t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(t.read('Library/Application Support/Novrin VPN/killswitch.pf'), fs.readFileSync(rules, 'utf8'));
   assert.ok(t.exists('Library/Application Support/Novrin VPN/novrin-vpn-helper'));
@@ -172,7 +174,7 @@ test('kill switch rules with anything but pass/block lines are refused', () => {
   for (const bad of ['load anchor "x" from "/tmp/y"\n', 'pass out all\nanchor "evil"\n', 'pass out to $(id)\n']) {
     const rules = path.join(t.root, 'bad.pf');
     fs.writeFileSync(rules, bad);
-    const r = t.run(['killswitch-on', '--rules', rules]);
+    const r = t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
     assert.equal(r.status, 1, bad);
   }
   assert.deepEqual(t.calls().filter(Boolean), []);
@@ -184,7 +186,7 @@ test('kill switch off: anchor flushed, token released, boot job and copies gone;
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
-  assert.equal(t.run(['killswitch-on', '--rules', rules]).status, 0);
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
   fs.writeFileSync(path.join(t.root, 'calls.log'), '');
   assert.equal(t.run(['restore']).status, 0);
   assert.ok(t.calls().includes('pfctl -q -a com.apple/org.novrin.vpn -f -'), 'restore loads the saved rules');
@@ -208,7 +210,7 @@ test('kill switch on that pf refuses: rules, boot job and record are undone, and
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
   fs.writeFileSync(path.join(t.root, 'pf-fail'), '');
-  const r = t.run(['killswitch-on', '--rules', rules]);
+  const r = t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /pf refused/);
   for (const gone of ['Library/LaunchDaemons/org.novrin.vpn.killswitch.plist', 'Library/Application Support/Novrin VPN/killswitch.pf']) {
@@ -224,7 +226,7 @@ test('paths with parentheses ("Novrin VPN (1).app") are taken, on both sides', (
   fs.mkdirSync(dir);
   const rules = path.join(dir, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
-  const r = t.run(['killswitch-on', '--rules', rules]);
+  const r = t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
   assert.equal(r.status, 0, r.stderr);
   t.done();
 });
