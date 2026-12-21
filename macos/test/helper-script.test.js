@@ -146,6 +146,16 @@ test('arguments that could inject anything are refused before any command runs',
   t.done();
 });
 
+test('the helper and the app agree on which addresses are addresses', () => {
+  const conf = require('../src/core/conf');
+  const t = setup();
+  for (const ip of ['10.8.0.1', '2001:db8::1', '::1', '::ffff:1.2.3.4', '::1.2.3.4', 'fe80::1%en0', '1.2.3.04', '256.1.1.1']) {
+    const r = t.run(['up', '--dns', ip, '--conf', '/nonexistent']);
+    assert.equal(r.status, conf.isIP(ip) ? 1 : 2, `${ip}: ${r.stderr}`);
+  }
+  t.done();
+});
+
 test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunnel gets its pass rule', () => {
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');

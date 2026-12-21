@@ -45,6 +45,12 @@ test('no error message carries a key', () => {
   try { c.parseConf(bad); assert.fail('should throw'); } catch (e) { assert.doesNotMatch(e.message, /PPPP/); }
   try { c.parseConf(conf().replace(`PrivateKey = ${PRIV}`, `PrivateKey = ${PRIV}x`)); assert.fail('should throw'); } catch (e) { assert.doesNotMatch(e.message, /PPPP/); }
 });
+test('IPv4-mapped IPv6 addresses (and zones) are refused, as the helper refuses them', () => {
+  for (const [ip, family] of [['10.8.0.1', 4], ['2001:db8::1', 6], ['::1', 6], ['::ffff:1.2.3.4', 0], ['::1.2.3.4', 0],
+    ['fe80::1%en0', 0], ['1.2.3.04', 0], ['x', 0]]) assert.equal(c.isIP(ip), family, ip);
+  for (const bad of [conf().replace('10.8.0.2/32', '::ffff:10.8.0.2/128'), conf().replace('DNS = 10.8.0.1', 'DNS = ::ffff:1.1.1.1'),
+    conf().replace('home.duckdns.org:51820', '[::ffff:203.0.113.7]:51820')]) assert.throws(() => c.parseConf(bad), c.ConfError);
+});
 test('redact hides keys', () => {
   assert.equal(c.redact(`key ${PRIV} and ${PUB}.`), 'key [hidden] and [hidden].');
 });

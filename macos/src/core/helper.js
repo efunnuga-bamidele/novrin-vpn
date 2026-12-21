@@ -1,8 +1,7 @@
 'use strict';
 // Builds the root helper's command line (resources/novrin-vpn-helper) and the osascript that runs it
 // with an administrator prompt. Every value is checked here, and again by the helper itself.
-const net = require('node:net');
-const { NAME_RE, HOST_RE, cidr } = require('./conf');
+const { NAME_RE, HOST_RE, cidr, isIP } = require('./conf');
 
 const PATH_RE = /^\/[A-Za-z0-9 ._/+()-]{1,255}$/;  // the same as the helper's PATH_RE
 const SERVER_RE = /^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9]\d{0,4}$/;
@@ -20,7 +19,7 @@ function checkUid(uid) {
 }
 // { host, port }: host is an address or a name (the helper resolves names itself, as root).
 function checkEndpoint(e) {
-  const family = net.isIP(e.host || '');
+  const family = isIP(e.host || '');
   if ((!family && !HOST_RE.test(e.host || '')) || !Number.isInteger(e.port) || e.port < 1 || e.port > 65535) {
     throw new Error('An endpoint the helper cannot take.');
   }
@@ -33,7 +32,7 @@ function upArgs(opts) {
   if (!SERVER_RE.test(opts.server || '')) throw new Error('A server the helper cannot take.');
   const args = ['up', '--profile', opts.profile, '--server', opts.server, '--conf', checkPath(opts.confPath), '--uid', checkUid(opts.uid)];
   for (const a of opts.addresses) { if (!cidr(a)) throw new Error('An address the helper cannot take.'); args.push('--addr', cidr(a).text); }
-  for (const d of opts.dns || []) { if (!net.isIP(d)) throw new Error('A DNS server the helper cannot take.'); args.push('--dns', d); }
+  for (const d of opts.dns || []) { if (!isIP(d)) throw new Error('A DNS server the helper cannot take.'); args.push('--dns', d); }
   if (opts.mtu) { if (!Number.isInteger(opts.mtu) || opts.mtu < 1280 || opts.mtu > 9000) throw new Error('An MTU the helper cannot take.'); args.push('--mtu', String(opts.mtu)); }
   for (const r of opts.routes) { if (!cidr(r)) throw new Error('A route the helper cannot take.'); args.push('--route', cidr(r).text); }
   if (!opts.endpoints.length) throw new Error('No server address to connect to.');

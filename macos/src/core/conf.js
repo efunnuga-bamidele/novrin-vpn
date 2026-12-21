@@ -17,10 +17,17 @@ function redact(text) {
   return String(text).replace(/[A-Za-z0-9+/]{42,43}=/g, '[hidden]');
 }
 
+// An address the app and the helper both take: what net.isIP takes, but IPv6 only in hex and colons
+// (the helper's is_v6), so no IPv4-mapped "::ffff:a.b.c.d" form and no "%zone". 4, 6 or 0.
+function isIP(value) {
+  const family = net.isIP(value);
+  return family === 6 && !/^[0-9A-Fa-f:]{2,39}$/.test(value) ? 0 : family;
+}
+
 function cidr(value) {  // "10.0.0.2/32" -> { ip, prefix, family } or null
   const m = /^([^/]+)(?:\/(\d{1,3}))?$/.exec(value);
   if (!m) return null;
-  const family = net.isIP(m[1]);
+  const family = isIP(m[1]);
   if (!family) return null;
   const max = family === 4 ? 32 : 128;
   const prefix = m[2] === undefined ? max : Number(m[2]);
@@ -32,7 +39,7 @@ function endpoint(value) {  // "host:port" or "[v6]:port" -> { host, port, famil
   const m = /^(\[([0-9A-Fa-f:.]+)\]|([^:\[\]]+)):([1-9]\d{0,4})$/.exec(value);
   if (!m || Number(m[4]) > 65535) return null;
   const host = m[2] || m[3];
-  const family = net.isIP(host);
+  const family = isIP(host);
   if (m[2] && family !== 6) return null;
   if (!family && !HOST_RE.test(host)) return null;
   return { host, port: Number(m[4]), family };
@@ -64,7 +71,7 @@ function parseConf(text) {
     if (section === 'interface') {
       if (key === 'privatekey') { if (!KEY_RE.test(value)) throw bad('PrivateKey'); iface.privateKey = value; }
       else if (key === 'address') for (const a of list(value)) { const c = cidr(a); if (!c) throw bad('Address'); iface.addresses.push(c.text); }
-      else if (key === 'dns') for (const d of list(value)) { if (!net.isIP(d)) throw bad('DNS (only addresses are used)'); iface.dns.push(d); }
+      else if (key === 'dns') for (const d of list(value)) { if (!isIP(d)) throw bad('DNS (only addresses are used)'); iface.dns.push(d); }
       else if (key === 'mtu') { const v = Number(value); if (!/^\d+$/.test(value) || v < 1280 || v > 9000) throw bad('MTU'); iface.mtu = v; }
       else if (key === 'listenport') { const v = Number(value); if (!/^\d+$/.test(value) || v < 1 || v > 65535) throw bad('ListenPort'); iface.listenPort = v; }
       else if (!IGNORED_INTERFACE.has(key)) throw new ConfError(`Line ${n + 1}: unknown setting.`);
@@ -131,4 +138,4 @@ function endpoints(conf) {
   return conf.peers.filter(p => p.endpoint).map(p => ({ host: p.endpoint.host, port: p.endpoint.port }));
 }
 
-module.exports = { NAME_RE, HOST_RE, ConfError, redact, parseConf, summary, routes, setconfText, endpoints, endpointText, cidr };
+module.exports = { NAME_RE, HOST_RE, ConfError, redact, parseConf, summary, routes, setconfText, endpoints, endpointText, cidr, isIP };

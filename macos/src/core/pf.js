@@ -6,7 +6,7 @@
 // the server's address on its port and the tunnel interface. To find a server by name it resolves it
 // itself, as root, with RESOLVE_RULE loaded for just that moment (macOS's resolver, mDNSResponder,
 // is not root, so no app's lookup passes). Everything else is dropped.
-const net = require('node:net');
+const { isIP } = require('./conf');
 
 const ANCHOR = 'com.apple/org.novrin.vpn';
 const SESSION_MARK = '# session rules (the tunnel), added by the helper';
@@ -39,7 +39,7 @@ function rules() {
 function sessionRules(iface, endpoints = []) {
   const out = [];
   for (const e of endpoints) {
-    const family = net.isIP(e.ip);
+    const family = isIP(e.ip);
     if (!family || !Number.isInteger(e.port) || e.port < 1 || e.port > 65535) throw new Error('A server address the kill switch cannot take.');
     out.push(`pass out quick ${family === 4 ? 'inet' : 'inet6'} proto udp from any to ${e.ip} port ${e.port}`);
   }
