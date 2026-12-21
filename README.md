@@ -86,6 +86,7 @@ Not on Mac: acting as the VPN server ("Add a device"), and connecting on open Wi
 shows a Wi-Fi network's security to apps with location access). After a network change,
 disconnect and connect again: DNS and the route to your server are not re-applied automatically.
 Quitting the app leaves a connected tunnel up, so Disconnect first.
+The app runs its helper and WireGuard tools from a root-owned copy in `/Library/Application Support/Novrin VPN/bin`; to uninstall, Disconnect, turn the kill switch off, quit, delete the app, then run `sudo rm -rf "/Library/Application Support/Novrin VPN"`.
 
 The Electron project is in `macos/` (Node 22, Homebrew `wireguard-tools`):
 

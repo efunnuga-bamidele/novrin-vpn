@@ -1,6 +1,7 @@
 // Novrin VPN for Mac: the menu-bar app. A globe in the menu bar (filled while connected), a popover
-// under it and a full window. Every network change goes through the root helper
-// (Resources/novrin-vpn-helper) behind macOS's own password prompt; the app itself never runs as root.
+// under it and a full window. Every network change goes through the root helper behind macOS's own
+// password prompt, run from a root-owned copy the same command installs (helper.privilegedCommand);
+// the app itself never runs as root.
 'use strict';
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, dialog, safeStorage, screen } = require('electron');
 const fs = require('node:fs');
@@ -18,7 +19,12 @@ const A = require('./core/appstate');
 const STATUS_DIR = '/var/run/novrin-vpn';
 const SUPPORT_DIR = '/Library/Application Support/Novrin VPN';  // the helper's dns.saved
 const ASSETS = path.join(__dirname, '..', 'assets');
-const HELPER = app.isPackaged ? path.join(process.resourcesPath, 'novrin-vpn-helper') : path.join(__dirname, '..', 'resources', 'novrin-vpn-helper');
+// The files the privileged command installs as root (packaged: Resources/novrin-vpn-helper and Resources/bin).
+const TOOLS = app.isPackaged ? path.join(process.resourcesPath, 'bin') : path.join(__dirname, '..', 'vendor', 'arm64');
+const HELPER_SOURCES = {
+  'novrin-vpn-helper': app.isPackaged ? path.join(process.resourcesPath, 'novrin-vpn-helper') : path.join(__dirname, '..', 'resources', 'novrin-vpn-helper'),
+  wg: path.join(TOOLS, 'wg'), 'wireguard-go': path.join(TOOLS, 'wireguard-go'),
+};
 let runDir, settingsFile, profiles, settings;
 let tray = null, popover = null, mainWin = null, poller = null, trayImage = '';
 const now = { status: null, busy: '', target: '', message: '' };
@@ -50,7 +56,7 @@ function schedule(state) {
 
 // --- The helper, as root, after the password prompt -------------------------------------------
 function admin(args) {
-  return new Promise((resolve, reject) => execFile('/usr/bin/osascript', ['-e', helper.osascript(HELPER, args)], { maxBuffer: 1 << 20 },
+  return new Promise((resolve, reject) => execFile('/usr/bin/osascript', ['-e', helper.osascript(HELPER_SOURCES, args)], { maxBuffer: 1 << 20 },
     (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr: `${stderr || ''}` })) : resolve(stdout))));
 }
 // A private file for the helper to read (mode 0600 in the app's data folder), always removed after.

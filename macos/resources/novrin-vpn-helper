@@ -1,6 +1,9 @@
 #!/bin/bash
 # novrin-vpn-helper: Novrin VPN for Mac's root helper (bash 3.2; run by the app through
 # osascript "do shell script ... with administrator privileges", so every run asks for a password).
+# The app never runs this file from inside itself (its user can change the app): that same command
+# first installs it, wg and wireguard-go, root-owned, in INSTALL_DIR (when missing or different),
+# then runs the installed copy. wg and wireguard-go are the ones next to this file.
 #   up --profile NAME --server HOST:PORT --conf FILE --uid N --addr CIDR... [--dns IP...] [--mtu N]
 #      --route CIDR... --endpoint HOST:PORT...
 #                     what wg-quick does on macOS: wireguard-go on a new utun, `wg setconf` with the
@@ -12,9 +15,11 @@
 #                     or a crash), it only puts back DNS servers an earlier up saved
 #   killswitch-on --rules FILE --uid N
 #                     load the app's pf rules into the anchor com.apple/100.org.novrin.vpn, enable pf, and
-#                     install a LaunchDaemon (and a root-owned copy of this helper) that loads them at boot
-#   killswitch-off    remove the rules, the LaunchDaemon and the copy; pf goes back to how it was
+#                     install a LaunchDaemon that runs the installed helper at boot to load them again
+#   killswitch-off    remove the rules and the LaunchDaemon (the installed helper stays); pf goes back
+#                     to how it was
 #   restore           at boot (the LaunchDaemon): load the saved rules again
+#   version           print HELPER_VERSION
 # FILE is the app's, in a folder its user can write; N is that user's uid (the file's owner).
 # Records for the app (readable by all, never a key) in /var/run/novrin-vpn: state, stats, killswitch.
 # The DNS servers each service had are saved in SUPPORT (it outlasts a restart, as networksetup's
@@ -22,6 +27,7 @@
 # Exit status: 0 done, 1 failed or refused, 2 usage.
 set -u
 umask 022
+HELPER_VERSION=1
 
 # Tests point every path into a temporary folder and use stand-ins on PATH; a root run never does.
 ROOT=""
@@ -32,8 +38,7 @@ else
     export PATH
 fi
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-BIN="${HERE}/bin"
-if [[ -n "${ROOT}" ]]; then BIN="${ROOT}/bin"; fi
+BIN="${HERE}"  # the installed wg and wireguard-go, next to the installed helper
 RUN="${ROOT}/var/run/novrin-vpn"
 WG_RUN="${ROOT}/var/run/wireguard"
 SUPPORT="${ROOT}/Library/Application Support/Novrin VPN"
@@ -41,6 +46,8 @@ DNS_SAVED="${SUPPORT}/dns.saved"
 LABEL=org.novrin.vpn.killswitch
 DAEMON_DIR="${ROOT}/Library/LaunchDaemons"
 DAEMON="${DAEMON_DIR}/${LABEL}.plist"
+# Where the app installs this helper, wg and wireguard-go (root:wheel, 0755); the boot job runs it.
+INSTALL_DIR="/Library/Application Support/Novrin VPN/bin"
 # Under com.apple/ (macOS's pf.conf evaluates every anchor there, in name order), before Apple's
 # own numbered anchors. OLD_ANCHOR: the name earlier versions used, flushed on load and off.
 ANCHOR=com.apple/100.org.novrin.vpn
@@ -64,7 +71,7 @@ GW6_RE='^[0-9A-Fa-f:]{2,39}(%[A-Za-z0-9]{1,15})?$'
 
 usage() {
     echo "usage: novrin-vpn-helper up --profile NAME --server HOST:PORT --conf FILE --uid N --addr CIDR... [--dns IP...] [--mtu N] --route CIDR... --endpoint HOST:PORT..." >&2
-    echo "       novrin-vpn-helper down | killswitch-on --rules FILE --uid N | killswitch-off | restore" >&2
+    echo "       novrin-vpn-helper down | killswitch-on --rules FILE --uid N | killswitch-off | restore | version" >&2
     exit 2
 }
 err() { echo "novrin-vpn-helper: $*" >&2; }
@@ -250,8 +257,7 @@ daemon_plist() {
 	<string>${LABEL}</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/bin/bash</string>
-		<string>/Library/Application Support/Novrin VPN/novrin-vpn-helper</string>
+		<string>${INSTALL_DIR}/novrin-vpn-helper</string>
 		<string>restore</string>
 	</array>
 	<key>RunAtLoad</key>
@@ -268,14 +274,10 @@ killswitch_on() {  # RULES UID
         && mv -f "${SUPPORT}/killswitch.pf.new" "${SUPPORT}/killswitch.pf"; } \
         || { err "could not save the rules"; remove_in "${SUPPORT}" killswitch.pf.new; return 1; }
     # From here, rules that did not load are never left to load at the next restart: a failure undoes
-    # everything "on" did.
-    # The boot job runs a root-owned copy, never the one inside the app (which the user can change).
-    { cp "$0" "${SUPPORT}/novrin-vpn-helper.new" && chmod 0755 "${SUPPORT}/novrin-vpn-helper.new" \
-        && mv -f "${SUPPORT}/novrin-vpn-helper.new" "${SUPPORT}/novrin-vpn-helper"; } \
-        || { err "could not install the boot copy"; killswitch_off; return 1; }
+    # everything "on" did. The boot job runs the installed helper, never the one inside the app.
     { daemon_plist > "${DAEMON}.new" && chmod 0644 "${DAEMON}.new" && mv -f "${DAEMON}.new" "${DAEMON}"; } \
         || { err "could not install the boot job"; killswitch_off; return 1; }
-    if [[ -z "${ROOT}" ]]; then chown root:wheel "${SUPPORT}/killswitch.pf" "${SUPPORT}/novrin-vpn-helper" "${DAEMON}"; fi
+    if [[ -z "${ROOT}" ]]; then chown root:wheel "${SUPPORT}/killswitch.pf" "${DAEMON}"; fi
     pf_load || { killswitch_off; return 1; }
 }
 killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
@@ -287,6 +289,8 @@ killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
     token="$(cat "${RUN}/pf.token" 2>/dev/null)"
     if [[ "${token}" =~ ^[0-9]+$ ]]; then pfctl -q -X "${token}" >/dev/null 2>&1 || err "pf's enable token was already released"; fi
     remove_in "${RUN}" pf.token
+    # novrin-vpn-helper here: the boot copy of earlier versions. INSTALL_DIR stays (the app's next
+    # privileged call would only install it again).
     remove_in "${SUPPORT}" killswitch.pf novrin-vpn-helper
     echo "state=off" | record killswitch
     return "${rc}"
@@ -365,7 +369,7 @@ tunnel_up() {
     done
     [[ -n "${profile}" && -n "${server}" && -n "${conf}" && -n "${uid}" && ${#addrs[@]} -gt 0 && ${#routes[@]} -gt 0 && ${#endpoints[@]} -gt 0 ]] || usage
     need_root
-    [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing from the app"; exit 1; }
+    [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing next to the helper"; exit 1; }
     take_input "${conf}" "${uid}" || { err "the tunnel file is not valid"; exit 1; }
     conf="${TMP}"  # the root-only copy, from here on
     if [[ -f "${RUN}/state" ]]; then tunnel_down; fi  # one tunnel at a time
@@ -429,6 +433,7 @@ case "${1:-}" in
     down) [[ $# -eq 1 ]] || usage; need_root; tunnel_down ;;
     killswitch-on) [[ $# -eq 5 && "$2" == --rules && "$4" == --uid && "$5" =~ ${UID_RE} ]] || usage; need_root; killswitch_on "$3" "$5" ;;
     killswitch-off) [[ $# -eq 1 ]] || usage; need_root; killswitch_off ;;
+    version) [[ $# -eq 1 ]] || usage; echo "${HELPER_VERSION}" ;;
     restore)
         [[ $# -eq 1 ]] || usage; need_root
         [[ -f "${SUPPORT}/killswitch.pf" ]] || exit 0

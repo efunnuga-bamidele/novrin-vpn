@@ -45,13 +45,29 @@ const killswitchOffArgs = () => ['killswitch-off'];
 
 // A single-quoted shell word.
 function shellQuote(s) { return `'${String(s).replace(/'/g, `'\\''`)}'`; }
-// The AppleScript for osascript -e: the helper and its arguments, as root after the admin prompt.
-function osascript(helperPath, args) {
-  const line = [checkPath(helperPath), ...args].map(shellQuote).join(' ');
-  const quoted = line.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+// Where the root helper, wg and wireguard-go are installed (root:wheel, 0755): never run from the app,
+// which its user can change. The same path is in the helper (INSTALL_DIR, its boot job).
+const SUPPORT = '/Library/Application Support/Novrin VPN';
+const INSTALLED = ['novrin-vpn-helper', 'wg', 'wireguard-go'];
+// The root shell command: each of the app's three files (sources: { 'novrin-vpn-helper', wg,
+// 'wireguard-go' } paths) copied into SUPPORT/bin when missing or different (cmp, as root; a temp
+// file then mv), then the installed helper run with args. support: the tests' stand-in folder.
+function privilegedCommand(sources, args, support = SUPPORT) {
+  const dir = `${checkPath(support)}/bin`;
+  const q = shellQuote;
+  const install = INSTALLED.map(name => {
+    const src = q(checkPath(sources[name])), dst = q(`${dir}/${name}`), tmp = q(`${dir}/.${name}.new`);
+    return `{ cmp -s ${src} ${dst} || { cp ${src} ${tmp} && chown root:wheel ${tmp} && chmod 0755 ${tmp} && mv -f ${tmp} ${dst}; }; }`;
+  });
+  return [`mkdir -p ${q(dir)}`, `chown root:wheel ${q(support)} ${q(dir)}`, `chmod 0755 ${q(support)} ${q(dir)}`, ...install].join(' && ')
+    + ` || { echo 'novrin-vpn-helper: could not install the helper' >&2; exit 1; }; exec ${[`${dir}/novrin-vpn-helper`, ...args].map(q).join(' ')}`;
+}
+// The AppleScript for osascript -e: that command, as root after the admin prompt.
+function osascript(sources, args) {
+  const quoted = privilegedCommand(sources, args).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return `do shell script "${quoted}" with administrator privileges with prompt "Novrin VPN needs your password to change the network."`;
 }
 // osascript's answer to a cancelled password prompt.
 const cancelled = err => /-128|User canceled/i.test(String(err && (err.stderr || err.message) || ''));
 
-module.exports = { upArgs, downArgs, killswitchOnArgs, killswitchOffArgs, shellQuote, osascript, cancelled, checkEndpoint };
+module.exports = { upArgs, downArgs, killswitchOnArgs, killswitchOffArgs, shellQuote, privilegedCommand, osascript, cancelled, checkEndpoint, SUPPORT };

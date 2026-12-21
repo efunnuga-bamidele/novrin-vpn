@@ -1,7 +1,8 @@
 'use strict';
 // The root helper, run as this (non-root) user with NOVRIN_VPN_TEST_ROOT: every path is in a
 // temporary folder and ifconfig, route, networksetup, pfctl, launchctl, dig, wg and wireguard-go are
-// stand-ins that only log. Nothing here changes this Mac's network, pf or DNS.
+// stand-ins that only log. Nothing here changes this Mac's network, pf or DNS. The helper runs from
+// where the app installs it (Library/Application Support/Novrin VPN/bin), next to its wg and wireguard-go.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,11 +15,13 @@ const { PRIV, PUB } = require('./fixtures');
 const HELPER = path.join(__dirname, '..', 'resources', 'novrin-vpn-helper');
 if (process.getuid && process.getuid() === 0) throw new Error('these tests never run as root');
 const UID = String(process.getuid());
+const INSTALLED = '/Library/Application Support/Novrin VPN/bin/novrin-vpn-helper';
 
 function setup() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'novrin-vpn-helper-')));
-  const stubs = path.join(root, 'stubs'); const bin = path.join(root, 'bin');
-  fs.mkdirSync(stubs); fs.mkdirSync(bin);
+  const stubs = path.join(root, 'stubs'); const bin = path.join(root, path.dirname(INSTALLED));
+  fs.mkdirSync(stubs); fs.mkdirSync(bin, { recursive: true });
+  fs.copyFileSync(HELPER, path.join(bin, 'novrin-vpn-helper'));
   const stub = (dir, name, body) => {
     fs.writeFileSync(path.join(dir, name), `#!/bin/bash\necho "${name} $*" >> "${root}/calls.log"\n${body}\nexit 0\n`, { mode: 0o755 });
   };
@@ -47,14 +50,14 @@ esac`);
 [[ "$4 $5" == "home.duckdns.org A" ]] && printf 'home.duckdns.org.\\n203.0.113.7\\n'`);
   const conf = path.join(root, 'tunnel.conf');
   fs.writeFileSync(conf, `[Interface]\nPrivateKey = ${PRIV}\n\n[Peer]\nPublicKey = ${PUB}\nEndpoint = home.duckdns.org:51820\n`, { mode: 0o600 });
-  const run = (args, env = {}) => spawnSync('/bin/bash', [HELPER, ...args], {
+  const run = (args, env = {}) => spawnSync('/bin/bash', [path.join(bin, 'novrin-vpn-helper'), ...args], {
     encoding: 'utf8', env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: root, NOVRIN_VPN_TEST_ROOT: root, ...env },
   });
   const calls = () => (fs.existsSync(path.join(root, 'calls.log')) ? fs.readFileSync(path.join(root, 'calls.log'), 'utf8').split('\n') : []);
   const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
   const exists = rel => fs.existsSync(path.join(root, rel));
   const done = () => fs.rmSync(root, { recursive: true, force: true });
-  return { root, conf, run, calls, read, exists, done };
+  return { root, bin, conf, run, calls, read, exists, done };
 }
 const upArgs = (conf, uid = UID) => ['up', '--profile', 'home', '--server', 'home.duckdns.org:51820', '--conf', conf, '--uid', uid,
   '--addr', '10.8.0.2/32', '--addr', 'fd08::2/128', '--dns', '10.8.0.1', '--route', '0.0.0.0/1', '--route', '128.0.0.0/1',
@@ -163,7 +166,7 @@ test('a tunnel that names no interface, or a record that cannot be written: the 
   for (const kind of ['bad-name', 'no-record']) {
     const t = setup();
     // wireguard-go makes utun9's socket but names something else; or records can no longer be made.
-    const wg = path.join(t.root, 'bin', 'wireguard-go');
+    const wg = path.join(t.bin, 'wireguard-go');
     fs.writeFileSync(wg, kind === 'bad-name'
       ? `#!/bin/bash\nmkdir -p "${t.root}/var/run/wireguard"; echo 'utun9;id' > "$WG_TUN_NAME_FILE"; : > "${t.root}/var/run/wireguard/utun9.sock"\n`
       : `#!/bin/bash\nmkdir -p "${t.root}/var/run/wireguard"; echo utun9 > "$WG_TUN_NAME_FILE"; : > "${t.root}/var/run/wireguard/utun9.sock"; : > "${t.root}/no-records"\n`, { mode: 0o755 });
@@ -186,7 +189,7 @@ test('killed while it looks up a server name: root DNS is shut again', async () 
   fs.writeFileSync(rules, pf.rules());
   assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
   fs.writeFileSync(path.join(t.root, 'stubs', 'dig'), `#!/bin/bash\n: > "${t.root}/dig-started"\nsleep 30\n`, { mode: 0o755 });
-  const child = spawn('/bin/bash', [HELPER, ...upArgs(t.conf)], { detached: true, stdio: 'ignore',
+  const child = spawn('/bin/bash', [path.join(t.bin, 'novrin-vpn-helper'), ...upArgs(t.conf)], { detached: true, stdio: 'ignore',
     env: { PATH: `${path.join(t.root, 'stubs')}:/usr/bin:/bin`, HOME: t.root, NOVRIN_VPN_TEST_ROOT: t.root } });
   const exited = new Promise(resolve => child.on('exit', resolve));
   for (let i = 0; i < 200 && !t.exists('dig-started'); i += 1) await new Promise(res => setTimeout(res, 50));
@@ -241,16 +244,13 @@ test('the helper and the app agree on which addresses are addresses', () => {
   t.done();
 });
 
-test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunnel gets its pass rule', () => {
+test('kill switch on: rules, boot job, pf anchor and token; the tunnel gets its pass rule', () => {
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
   let r = t.run(['killswitch-on', '--rules', rules, '--uid', UID]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(t.read('Library/Application Support/Novrin VPN/killswitch.pf'), fs.readFileSync(rules, 'utf8'));
-  assert.ok(t.exists('Library/Application Support/Novrin VPN/novrin-vpn-helper'));
-  const plist = t.read('Library/LaunchDaemons/org.novrin.vpn.killswitch.plist');
-  assert.match(plist, /<string>\/Library\/Application Support\/Novrin VPN\/novrin-vpn-helper<\/string>\s*<string>restore<\/string>/);
   assert.ok(t.calls().includes('pfctl -q -a com.apple/100.org.novrin.vpn -f -'));
   assert.ok(t.calls().includes('pfctl -q -a com.apple/org.novrin.vpn -F all'), 'the anchor of earlier versions is flushed on load');
   assert.equal(t.read('var/run/novrin-vpn/pf.token').trim(), '12345');
@@ -315,7 +315,7 @@ test('kill switch rules with anything but pass/block lines are refused', () => {
   t.done();
 });
 
-test('kill switch off: anchor flushed, token released, boot job and copies gone; restore', () => {
+test('kill switch off: anchor flushed, token released, boot job and rules gone; restore', () => {
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
   fs.writeFileSync(rules, pf.rules());
@@ -331,11 +331,38 @@ test('kill switch off: anchor flushed, token released, boot job and copies gone;
   assert.ok(c.includes('pfctl -q -X 12345'));
   assert.ok(c.includes('launchctl bootout system/org.novrin.vpn.killswitch'));
   for (const gone of ['Library/LaunchDaemons/org.novrin.vpn.killswitch.plist', 'Library/Application Support/Novrin VPN/killswitch.pf',
-    'Library/Application Support/Novrin VPN/novrin-vpn-helper', 'var/run/novrin-vpn/pf.token']) assert.ok(!t.exists(gone), gone);
+    'var/run/novrin-vpn/pf.token']) assert.ok(!t.exists(gone), gone);
   assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=off\n');
   fs.writeFileSync(path.join(t.root, 'calls.log'), '');
   assert.equal(t.run(['restore']).status, 0);
   assert.deepEqual(t.calls().filter(Boolean), [], 'restore does nothing once the kill switch is off');
+  t.done();
+});
+
+test('the boot job runs the installed helper; kill switch off keeps the installed bin/ and removes the old boot copy', () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  assert.equal(t.run(['killswitch-on', '--rules', rules, '--uid', UID]).status, 0);
+  const plist = path.join(t.root, 'Library/LaunchDaemons/org.novrin.vpn.killswitch.plist');
+  const prog = spawnSync('/usr/bin/plutil', ['-extract', 'ProgramArguments', 'json', '-o', '-', plist], { encoding: 'utf8' });
+  assert.equal(prog.status, 0, prog.stderr);
+  assert.deepEqual(JSON.parse(prog.stdout), [INSTALLED, 'restore']);
+  assert.ok(!t.exists('Library/Application Support/Novrin VPN/novrin-vpn-helper'), 'no boot copy outside bin/');
+  fs.writeFileSync(path.join(t.root, 'Library/Application Support/Novrin VPN/novrin-vpn-helper'), '# an earlier version\'s boot copy\n');
+  assert.equal(t.run(['killswitch-off']).status, 0);
+  assert.ok(!t.exists('Library/Application Support/Novrin VPN/novrin-vpn-helper'), "an earlier version's boot copy is removed");
+  for (const kept of ['novrin-vpn-helper', 'wg', 'wireguard-go']) assert.ok(t.exists(`${path.dirname(INSTALLED)}/${kept}`), `bin/${kept} is kept`);
+  t.done();
+});
+
+test('version prints HELPER_VERSION, without root', () => {
+  const t = setup();
+  const r = t.run(['version']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `${fs.readFileSync(HELPER, 'utf8').match(/^HELPER_VERSION=([0-9]+)$/m)[1]}\n`);
+  assert.equal(r.stdout, '1\n');
+  assert.equal(spawnSync('/bin/bash', [HELPER, 'version'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } }).stdout, '1\n');
   t.done();
 });
 
