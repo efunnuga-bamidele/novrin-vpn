@@ -1,40 +1,50 @@
 'use strict';
 // The kill switch's pf rules, loaded by the helper into the anchor com.apple/org.novrin.vpn (macOS's
 // own /etc/pf.conf evaluates every anchor under com.apple/, so /etc/pf.conf is never edited).
-// Allowed: loopback, DHCP, the LAN, and UDP to each server's address on its port. The helper adds
-// the tunnel interface itself at the "session" line while a tunnel is up. Everything else is dropped.
+// Allowed: loopback, DHCP and the LAN, but no DNS outside the tunnel: a query to the router would
+// say where you go while the VPN is down. At the "session" line the helper adds, while it connects,
+// the server's address on its port and the tunnel interface. To find a server by name it resolves it
+// itself, as root, with RESOLVE_RULE loaded for just that moment (macOS's resolver, mDNSResponder,
+// is not root, so no app's lookup passes). Everything else is dropped.
 const net = require('node:net');
 
 const ANCHOR = 'com.apple/org.novrin.vpn';
 const SESSION_MARK = '# session rules (the tunnel), added by the helper';
 const LAN4 = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '224.0.0.0/4', '255.255.255.255/32'];
 const LAN6 = ['fe80::/10', 'fc00::/7', 'ff00::/8'];
+const DNS_BLOCK = 'block drop out quick proto { udp tcp } from any to any port 53';
+const RESOLVE_RULE = 'pass out quick proto { udp tcp } from any to any port 53 user root';
 
-function rules(endpoints = []) {
-  const out = [
+function rules() {
+  return [
     '# Novrin VPN kill switch, written by Novrin VPN. Removed when the kill switch is turned off.',
     'pass quick on lo0 all',
     'pass out quick inet proto udp from any port 68 to any port 67',
     'pass in quick inet proto udp from any port 67 to any port 68',
     'pass out quick inet6 proto udp from any port 546 to any port 547',
     'pass in quick inet6 proto udp from any port 547 to any port 546',
+    SESSION_MARK,
+    DNS_BLOCK,
     `pass out quick inet from any to { ${LAN4.join(', ')} }`,
     `pass in quick inet from { ${LAN4.join(', ')} } to any`,
     `pass out quick inet6 from any to { ${LAN6.join(', ')} }`,
     `pass in quick inet6 from { ${LAN6.join(', ')} } to any`,
-  ];
-  const seen = new Set();
+    'block drop out quick all',
+    'block drop in quick all',
+  ].join('\n') + '\n';
+}
+
+// What the helper inserts at the session line while a tunnel is up (kept in step with
+// novrin-vpn-helper): each server address it resolved, then the tunnel interface.
+function sessionRules(iface, endpoints = []) {
+  const out = [];
   for (const e of endpoints) {
     const family = net.isIP(e.ip);
     if (!family || !Number.isInteger(e.port) || e.port < 1 || e.port > 65535) throw new Error('A server address the kill switch cannot take.');
-    const line = `pass out quick ${family === 4 ? 'inet' : 'inet6'} proto udp from any to ${e.ip} port ${e.port}`;
-    if (!seen.has(line)) { seen.add(line); out.push(line); }
+    out.push(`pass out quick ${family === 4 ? 'inet' : 'inet6'} proto udp from any to ${e.ip} port ${e.port}`);
   }
-  out.push(SESSION_MARK, 'block drop out quick all', 'block drop in quick all');
-  return out.join('\n') + '\n';
+  out.push(`pass quick on ${iface} all`);
+  return out;
 }
 
-// What the helper inserts at the session line for a tunnel (kept in step with novrin-vpn-helper).
-const sessionRules = iface => [`pass quick on ${iface} all`];
-
-module.exports = { ANCHOR, SESSION_MARK, LAN4, LAN6, rules, sessionRules };
+module.exports = { ANCHOR, SESSION_MARK, LAN4, LAN6, DNS_BLOCK, RESOLVE_RULE, rules, sessionRules };

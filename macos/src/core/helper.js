@@ -2,7 +2,7 @@
 // Builds the root helper's command line (resources/novrin-vpn-helper) and the osascript that runs it
 // with an administrator prompt. Every value is checked here, and again by the helper itself.
 const net = require('node:net');
-const { NAME_RE, cidr } = require('./conf');
+const { NAME_RE, HOST_RE, cidr } = require('./conf');
 
 const PATH_RE = /^\/[A-Za-z0-9 ._/+-]{1,255}$/;
 const SERVER_RE = /^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9]\d{0,4}$/;
@@ -13,10 +13,13 @@ function checkPath(p) {
   }
   return p;
 }
+// { host, port }: host is an address or a name (the helper resolves names itself, as root).
 function checkEndpoint(e) {
-  const family = net.isIP(e.ip);
-  if (!family || !Number.isInteger(e.port) || e.port < 1 || e.port > 65535) throw new Error('An endpoint the helper cannot take.');
-  return family === 6 ? `[${e.ip}]:${e.port}` : `${e.ip}:${e.port}`;
+  const family = net.isIP(e.host || '');
+  if ((!family && !HOST_RE.test(e.host || '')) || !Number.isInteger(e.port) || e.port < 1 || e.port > 65535) {
+    throw new Error('An endpoint the helper cannot take.');
+  }
+  return family === 6 ? `[${e.host}]:${e.port}` : `${e.host}:${e.port}`;
 }
 
 // up: the tunnel. opts: { profile, server, confPath, addresses, dns, mtu, routes, endpoints }

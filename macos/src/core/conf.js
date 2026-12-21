@@ -111,29 +111,24 @@ function routes(conf) {
   return { routes: [...new Set(out)], full4, full6 };
 }
 
-// The `wg setconf` file: keys and peers only. resolved maps an endpoint host name to its address.
-function setconfText(conf, resolved = {}) {
+// The `wg setconf` file: keys and peers only. A server name is left as it is: the helper resolves it
+// as root (see pf.js) and writes the address in its place.
+function setconfText(conf) {
   const lines = ['[Interface]', `PrivateKey = ${conf.interface.privateKey}`];
   if (conf.interface.listenPort) lines.push(`ListenPort = ${conf.interface.listenPort}`);
   for (const p of conf.peers) {
     lines.push('', '[Peer]', `PublicKey = ${p.publicKey}`);
     if (p.presharedKey) lines.push(`PresharedKey = ${p.presharedKey}`);
     if (p.allowedIPs.length) lines.push(`AllowedIPs = ${p.allowedIPs.join(', ')}`);
-    if (p.endpoint) {
-      const host = p.endpoint.family ? p.endpoint.host : resolved[p.endpoint.host];
-      if (!host || !net.isIP(host)) throw new ConfError('The server\'s address could not be found. Is the name right, and are you online?');
-      lines.push(`Endpoint = ${endpointText({ host, port: p.endpoint.port, family: net.isIP(host) })}`);
-    }
+    if (p.endpoint) lines.push(`Endpoint = ${endpointText(p.endpoint)}`);
     if (p.keepalive) lines.push(`PersistentKeepalive = ${p.keepalive}`);
   }
   return lines.join('\n') + '\n';
 }
 
-// The endpoints as addresses ({ ip, port }), for the helper and the kill switch.
-function endpointAddresses(conf, resolved = {}) {
-  return conf.peers.filter(p => p.endpoint).map(p => ({
-    ip: p.endpoint.family ? p.endpoint.host : resolved[p.endpoint.host], port: p.endpoint.port,
-  })).filter(e => e.ip && net.isIP(e.ip));
+// The servers ({ host, port }: an address or a name), for the helper's --endpoint arguments.
+function endpoints(conf) {
+  return conf.peers.filter(p => p.endpoint).map(p => ({ host: p.endpoint.host, port: p.endpoint.port }));
 }
 
-module.exports = { NAME_RE, HOST_RE, ConfError, redact, parseConf, summary, routes, setconfText, endpointAddresses, endpointText, cidr };
+module.exports = { NAME_RE, HOST_RE, ConfError, redact, parseConf, summary, routes, setconfText, endpoints, endpointText, cidr };

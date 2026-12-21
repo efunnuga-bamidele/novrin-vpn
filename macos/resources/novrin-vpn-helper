@@ -2,9 +2,10 @@
 # novrin-vpn-helper: Novrin VPN for Mac's root helper (bash 3.2; run by the app through
 # osascript "do shell script ... with administrator privileges", so every run asks for a password).
 #   up --profile NAME --server HOST:PORT --conf FILE --addr CIDR... [--dns IP...] [--mtu N]
-#      --route CIDR... --endpoint IP:PORT...
+#      --route CIDR... --endpoint HOST:PORT...
 #                     what wg-quick does on macOS: wireguard-go on a new utun, `wg setconf` with the
-#                     keys-and-peers file the app wrote, the addresses, a host route to each server
+#                     keys-and-peers file the app wrote (each server name in it resolved here, as
+#                     root, with dig), the addresses, a host route to each server
 #                     through the old gateway, the routes (0.0.0.0/0 as 0.0.0.0/1 + 128.0.0.0/1, ::/0
 #                     as ::/1 + 8000::/1), and the DNS servers on every network service (put back on down)
 #   down              take the tunnel down and put the DNS servers back
@@ -37,17 +38,22 @@ DAEMON_DIR="${ROOT}/Library/LaunchDaemons"
 DAEMON="${DAEMON_DIR}/${LABEL}.plist"
 ANCHOR=com.apple/org.novrin.vpn
 SESSION_MARK='# session rules (the tunnel), added by the helper'
+# The kill switch blocks DNS outside the tunnel. Only while this helper looks up a server name is
+# root's own DNS let out (dig runs as root; macOS's resolver for apps, mDNSResponder, does not).
+RESOLVE_RULE='pass out quick proto { udp tcp } from any to any port 53 user root'
+RESOLVING=""
 
 NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'
 HOST_RE='^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9][0-9]{0,4}$'
 IFACE_RE='^utun[0-9]{1,3}$'
 PATH_RE='^/[A-Za-z0-9 ._/+-]{1,255}$'
+DNSNAME_RE='^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
 RULE_RE='^(pass|block) [A-Za-z0-9 ._:/{},-]+$'
 GW4_RE='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 GW6_RE='^[0-9A-Fa-f:]{2,39}(%[A-Za-z0-9]{1,15})?$'
 
 usage() {
-    echo "usage: novrin-vpn-helper up --profile NAME --server HOST:PORT --conf FILE --addr CIDR... [--dns IP...] [--mtu N] --route CIDR... --endpoint IP:PORT..." >&2
+    echo "usage: novrin-vpn-helper up --profile NAME --server HOST:PORT --conf FILE --addr CIDR... [--dns IP...] [--mtu N] --route CIDR... --endpoint HOST:PORT..." >&2
     echo "       novrin-vpn-helper down | killswitch-on --rules FILE | killswitch-off | restore" >&2
     exit 2
 }
@@ -79,10 +85,10 @@ is_cidr() {  # CIDR: an address with a prefix in range
     [[ "$1" == */* && "${bits}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
     if is_v4 "${ip}"; then [[ "${bits}" -le 32 ]]; elif is_v6 "${ip}"; then [[ "${bits}" -le 128 ]]; else return 1; fi
 }
-is_endpoint() {  # IP:PORT or [IPv6]:PORT
+is_endpoint() {  # IP:PORT, [IPv6]:PORT or NAME:PORT
     local host="${1%:*}" port="${1##*:}"
     [[ "$1" == *:* && "${port}" =~ ^[1-9][0-9]{0,4}$ && "${port}" -le 65535 ]] || return 1
-    if [[ "${host}" == \[*\] ]]; then is_v6 "${host:1:${#host}-2}"; else is_v4 "${host}"; fi
+    if [[ "${host}" == \[*\] ]]; then is_v6 "${host:1:${#host}-2}"; else is_v4 "${host}" || [[ "${host}" =~ ${DNSNAME_RE} ]]; fi
 }
 is_file() {  # PATH: an absolute path without . or .., a regular file (not a link), at most 64 KiB
     [[ "$1" =~ ${PATH_RE} && "$1" != *"/../"* && "$1" != *"/./"* && "$1" != *"/.." ]] || return 1
@@ -138,14 +144,24 @@ rules_ok() {  # FILE: only comments, blank lines and pass/block rules of plain c
         [[ -z "${line}" || "${line}" == \#* || "${line}" =~ ${RULE_RE} ]] || return 1
     done < "$1"
 }
-pf_rules() {  # the saved rules, with "pass quick on IFACE all" at the session line while a tunnel is up
-    local iface
+session_rules() {  # pf.js sessionRules: root's DNS while resolving; each server and the tunnel while up
+    local ep ip iface
+    if [[ -n "${RESOLVING}" ]]; then echo "${RESOLVE_RULE}"; fi
+    while IFS= read -r ep; do
+        ip="${ep%:*}"; ip="${ip#[}"; ip="${ip%]}"
+        if is_v4 "${ip}"; then echo "pass out quick inet proto udp from any to ${ip} port ${ep##*:}"
+        elif is_v6 "${ip}"; then echo "pass out quick inet6 proto udp from any to ${ip} port ${ep##*:}"; fi
+    done < <(state_get endpoint)
     iface="$(state_get iface | head -n 1)"
-    if [[ "${iface}" =~ ${IFACE_RE} ]]; then
-        awk -v mark="${SESSION_MARK}" -v rule="pass quick on ${iface} all" '{ print } $0 == mark { print rule }' "${SUPPORT}/killswitch.pf"
-    else
-        cat "${SUPPORT}/killswitch.pf"
-    fi
+    if [[ "${iface}" =~ ${IFACE_RE} ]]; then echo "pass quick on ${iface} all"; fi
+}
+pf_rules() {  # the saved rules, with the session rules after the session line
+    local line session
+    session="$(session_rules)"
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        printf '%s\n' "${line}"
+        if [[ "${line}" == "${SESSION_MARK}" && -n "${session}" ]]; then printf '%s\n' "${session}"; fi
+    done < "${SUPPORT}/killswitch.pf"
 }
 pf_load() {  # load the anchor (macOS's own rules first, if pf has none) and enable pf with a token
     local token
@@ -229,6 +245,19 @@ tunnel_down() {
     pf_reload_if_on
     return 0
 }
+resolve_name() {  # NAME: its first IPv4 (else IPv6) address, asked by dig as root
+    local type ip
+    for type in A AAAA; do
+        while IFS= read -r ip; do
+            if is_v4 "${ip}" || is_v6 "${ip}"; then echo "${ip}"; return 0; fi
+        done < <(dig +short +time=2 +tries=2 "$1" "${type}" 2>/dev/null)
+    done
+    return 1
+}
+with_addresses() {  # FILE PAIRS: the setconf file, each "Endpoint = NAME:PORT" in PAIRS as its address
+    awk -v pairs="$2" 'BEGIN { n = split(pairs, p, " "); for (i = 1; i < n; i += 2) m["Endpoint = " p[i]] = "Endpoint = " p[i + 1] }
+        ($0 in m) { print m[$0]; next } { print }' "$1"
+}
 stats_once() {  # IFACE: the handshake time and bytes, never a key
     local hs rx tx
     hs="$("${BIN}/wg" show "$1" latest-handshakes 2>/dev/null | awk '{ print $2; exit }')"
@@ -237,8 +266,8 @@ stats_once() {  # IFACE: the handshake time and bytes, never a key
 }
 fail() { err "$1"; tunnel_down; exit 1; }
 tunnel_up() {
-    local profile="" server="" conf="" mtu=1420 iface gw4 gw6 a r e ip out
-    local -a addrs=() dns=() routes=() endpoints=()
+    local profile="" server="" conf="" mtu=1420 iface gw4 gw6 a r e ip out host names=0 pairs=""
+    local -a addrs=() dns=() routes=() endpoints=() resolved=()
     while [[ $# -gt 0 ]]; do
         [[ $# -ge 2 ]] || usage
         case "$1" in
@@ -258,21 +287,35 @@ tunnel_up() {
     need_root
     [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing from the app"; exit 1; }
     if [[ -f "${RUN}/state" ]]; then tunnel_down; fi  # one tunnel at a time
+    # Server names become addresses here; with the kill switch on, root's DNS is let out meanwhile.
+    for e in "${endpoints[@]}"; do host="${e%:*}"; [[ "${host}" == \[*\] ]] || is_v4 "${host}" || names=1; done
+    if [[ "${names}" -eq 1 && -f "${SUPPORT}/killswitch.pf" ]]; then RESOLVING=1; pf_reload_if_on; fi
+    for e in "${endpoints[@]}"; do
+        host="${e%:*}"
+        if [[ "${host}" == \[*\] ]] || is_v4 "${host}"; then resolved+=("${e}"); continue; fi
+        ip="$(resolve_name "${host}")" || { ip=""; break; }
+        if is_v6 "${ip}"; then ip="[${ip}]"; fi
+        resolved+=("${ip}:${e##*:}"); pairs="${pairs} ${e} ${ip}:${e##*:}"
+    done
+    if [[ -n "${RESOLVING}" ]]; then RESOLVING=""; pf_reload_if_on; fi
+    [[ ${#resolved[@]} -eq ${#endpoints[@]} ]] || { err "the server's address could not be found: is the name right, and are you online?"; exit 1; }
     { mkdir -p "${RUN}" "${WG_RUN}" && chmod 0755 "${RUN}"; } || exit 1
     remove_in "${RUN}" tun.name
     WG_TUN_NAME_FILE="${RUN}/tun.name" "${BIN}/wireguard-go" utun >/dev/null 2>&1 || { err "the tunnel could not start"; exit 1; }
     iface="$(cat "${RUN}/tun.name" 2>/dev/null)"
     [[ "${iface}" =~ ${IFACE_RE} ]] || { err "the tunnel did not say its interface"; exit 1; }
     gw4="$(gateway inet)"; gw6="$(gateway inet6)"
-    { echo "iface=${iface}"; echo "profile=${profile}"; echo "server=${server}"; echo "since=$(date +%s)"; } | record state || exit 1
-    out="$("${BIN}/wg" setconf "${iface}" "${conf}" 2>&1)" || fail "WireGuard refused the profile: $(redact <<< "${out}")"
+    { echo "iface=${iface}"; echo "profile=${profile}"; echo "server=${server}"; echo "since=$(date +%s)"
+      for e in "${resolved[@]}"; do echo "endpoint=${e}"; done; } | record state || exit 1
+    pf_reload_if_on  # the kill switch lets the servers and the tunnel through before the handshake
+    out="$("${BIN}/wg" setconf "${iface}" <(with_addresses "${conf}" "${pairs}") 2>&1)" || fail "WireGuard refused the profile: $(redact <<< "${out}")"
     for a in "${addrs[@]}"; do
         if is_v4 "${a%/*}"; then ifconfig "${iface}" inet "${a}" "${a%/*}" alias || fail "could not set the address ${a}"
         else ifconfig "${iface}" inet6 "${a}" alias || fail "could not set the address ${a}"; fi
     done
     ifconfig "${iface}" mtu "${mtu}" up || fail "could not bring the tunnel up"
     # Each server stays reachable outside the tunnel, through the gateway the Mac had.
-    for e in "${endpoints[@]}"; do
+    for e in "${resolved[@]}"; do
         ip="${e%:*}"; ip="${ip#[}"; ip="${ip%]}"
         if is_v4 "${ip}" && [[ "${gw4}" =~ ${GW4_RE} ]]; then
             route -q -n add -inet "${ip}" -gateway "${gw4}" >/dev/null || fail "could not route to the server"
@@ -287,7 +330,6 @@ tunnel_up() {
         else route -q -n add -inet6 "${r}" -interface "${iface}" >/dev/null || fail "could not add the route ${r}"; fi
     done
     if [[ ${#dns[@]} -gt 0 ]]; then dns_set "${dns[@]}"; fi
-    pf_reload_if_on
     stats_once "${iface}"
     # Handshake and transfer for the app every 5 s while the tunnel's socket is there.
     ( while [[ -S "${WG_RUN}/${iface}.sock" ]]; do sleep 5; stats_once "${iface}"; done ) </dev/null >/dev/null 2>&1 &

@@ -1,6 +1,6 @@
 'use strict';
 // The root helper, run as this (non-root) user with NOVRIN_VPN_TEST_ROOT: every path is in a
-// temporary folder and ifconfig, route, networksetup, pfctl, launchctl, wg and wireguard-go are
+// temporary folder and ifconfig, route, networksetup, pfctl, launchctl, dig, wg and wireguard-go are
 // stand-ins that only log. Nothing here changes this Mac's network, pf or DNS.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -40,8 +40,12 @@ esac`);
   *"-f -") cat > "${root}/pf.loaded" ;;
 esac`);
   stub(stubs, 'launchctl', '');
+  // dig: notes the pf rules loaded while it runs; home.duckdns.org is 203.0.113.7 unless dig-fail.
+  stub(stubs, 'dig', `cp "${root}/pf.loaded" "${root}/pf.at-dig" 2>/dev/null
+[[ -e "${root}/dig-fail" ]] && exit 0
+[[ "$4 $5" == "home.duckdns.org A" ]] && printf 'home.duckdns.org.\\n203.0.113.7\\n'`);
   const conf = path.join(root, 'tunnel.conf');
-  fs.writeFileSync(conf, `[Interface]\nPrivateKey = ${PRIV}\n`, { mode: 0o600 });
+  fs.writeFileSync(conf, `[Interface]\nPrivateKey = ${PRIV}\n\n[Peer]\nPublicKey = ${PUB}\nEndpoint = home.duckdns.org:51820\n`, { mode: 0o600 });
   const run = (args, env = {}) => spawnSync('/bin/bash', [HELPER, ...args], {
     encoding: 'utf8', env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: root, NOVRIN_VPN_TEST_ROOT: root, ...env },
   });
@@ -53,7 +57,7 @@ esac`);
 }
 const upArgs = conf => ['up', '--profile', 'home', '--server', 'home.duckdns.org:51820', '--conf', conf,
   '--addr', '10.8.0.2/32', '--addr', 'fd08::2/128', '--dns', '10.8.0.1', '--route', '0.0.0.0/1', '--route', '128.0.0.0/1',
-  '--route', '::/1', '--route', '8000::/1', '--endpoint', '203.0.113.7:51820'];
+  '--route', '::/1', '--route', '8000::/1', '--endpoint', 'home.duckdns.org:51820'];
 
 test('up: wireguard-go on a utun, setconf, addresses, routes, server route, DNS, records', () => {
   const t = setup();
@@ -61,7 +65,7 @@ test('up: wireguard-go on a utun, setconf, addresses, routes, server route, DNS,
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'iface=utun9');
   const c = t.calls();
-  for (const want of ['wireguard-go utun', `wg setconf utun9 ${t.conf}`, 'ifconfig utun9 inet 10.8.0.2/32 10.8.0.2 alias',
+  for (const want of ['dig +short +time=2 +tries=2 home.duckdns.org A', 'wireguard-go utun', 'ifconfig utun9 inet 10.8.0.2/32 10.8.0.2 alias',
     'ifconfig utun9 inet6 fd08::2/128 alias', 'ifconfig utun9 mtu 1420 up', 'route -q -n add -inet 203.0.113.7 -gateway 192.168.1.1',
     'route -q -n add -inet 0.0.0.0/1 -interface utun9', 'route -q -n add -inet 128.0.0.0/1 -interface utun9',
     'route -q -n add -inet6 ::/1 -interface utun9', 'route -q -n add -inet6 8000::/1 -interface utun9',
@@ -70,9 +74,11 @@ test('up: wireguard-go on a utun, setconf, addresses, routes, server route, DNS,
   }
   assert.ok(!c.some(l => l.includes('Old VPN') && l.includes('-setdnsservers')), 'a disabled service is left alone');
   assert.ok(c.indexOf('route -q -n add -inet 203.0.113.7 -gateway 192.168.1.1') < c.indexOf('route -q -n add -inet 0.0.0.0/1 -interface utun9'));
-  assert.match(t.read('var/run/novrin-vpn/state'), /^iface=utun9\nprofile=home\nserver=home.duckdns.org:51820\nsince=\d+\nhostroute=203.0.113.7\n$/);
+  assert.ok(c.indexOf('dig +short +time=2 +tries=2 home.duckdns.org A') < c.indexOf('wireguard-go utun'));
+  assert.match(t.read('var/run/novrin-vpn/state'), /^iface=utun9\nprofile=home\nserver=home.duckdns.org:51820\nsince=\d+\nendpoint=203.0.113.7:51820\nhostroute=203.0.113.7\n$/);
   assert.equal(t.read('var/run/novrin-vpn/stats'), 'handshake=1700000000\nrx=100\ntx=200\n');
-  assert.equal(t.read('setconf.seen'), t.read('tunnel.conf'), 'wg setconf got the file the app wrote');
+  assert.equal(t.read('setconf.seen'), t.read('tunnel.conf').replace('Endpoint = home.duckdns.org:51820', 'Endpoint = 203.0.113.7:51820'),
+    'wg setconf got the file the app wrote, with the server name resolved by the helper');
   assert.equal(fs.statSync(path.join(t.root, 'var/run/novrin-vpn/state')).mode & 0o777, 0o644);
   assert.ok(!c.some(l => l.startsWith('pfctl')), 'no pf change while the kill switch is off');
   t.done();
@@ -105,12 +111,27 @@ test('a profile WireGuard refuses: the error hides the key and the tunnel is tak
   t.done();
 });
 
+test('a server name that does not resolve: nothing starts, and root DNS is shut again', () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  assert.equal(t.run(['killswitch-on', '--rules', rules]).status, 0);
+  fs.writeFileSync(path.join(t.root, 'dig-fail'), '');
+  const r = t.run(upArgs(t.conf));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /server's address could not be found/);
+  assert.ok(t.read('pf.at-dig').includes(pf.RESOLVE_RULE));
+  assert.equal(t.read('pf.loaded'), pf.rules(), 'the saved rules alone: no DNS exception left behind');
+  assert.ok(!t.calls().some(l => l.startsWith('wireguard-go')) && !t.exists('var/run/novrin-vpn/state'));
+  t.done();
+});
+
 test('arguments that could inject anything are refused before any command runs', () => {
   const t = setup();
   const swap = (i, v) => { const a = upArgs(t.conf); a[i] = v; return a; };
   for (const [args, code] of [[swap(2, 'x;id'), 2], [swap(4, 'a b:1'), 2], [swap(6, 'tunnel.conf'), 1], [swap(6, `${t.root}/../x`), 1],
     [swap(8, '10.8.0.2/33'), 2], [swap(8, '$(id)/32'), 2], [swap(12, '10.8.0.1;id'), 2], [swap(14, '0.0.0.0'), 2],
-    [swap(22, 'home.duckdns.org:51820'), 2], [swap(22, '1.2.3.4:0'), 2], [['up', '--bogus', 'x'], 2], [['down', 'x'], 2], [['nope'], 2]]) {
+    [swap(22, 'bad host;id:51820'), 2], [swap(22, '-x:51820'), 2], [swap(22, '1.2.3.4:0'), 2], [['up', '--bogus', 'x'], 2], [['down', 'x'], 2], [['nope'], 2]]) {
     const r = t.run(args);
     assert.equal(r.status, code, `${args.join(' ')}: ${r.stderr}`);
   }
@@ -123,7 +144,7 @@ test('arguments that could inject anything are refused before any command runs',
 test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunnel gets its pass rule', () => {
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
-  fs.writeFileSync(rules, pf.rules([{ ip: '203.0.113.7', port: 51820 }]));
+  fs.writeFileSync(rules, pf.rules());
   let r = t.run(['killswitch-on', '--rules', rules]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(t.read('Library/Application Support/Novrin VPN/killswitch.pf'), fs.readFileSync(rules, 'utf8'));
@@ -136,8 +157,11 @@ test('kill switch on: rules, boot job, root copy, pf anchor and token; the tunne
   assert.ok(!t.read('pf.loaded').includes('utun'));
   r = t.run(upArgs(t.conf));
   assert.equal(r.status, 0, r.stderr);
-  const loaded = t.read('pf.loaded').split('\n');
-  assert.equal(loaded[loaded.indexOf(pf.SESSION_MARK) + 1], 'pass quick on utun9 all');
+  // Kill switch DNS: root's DNS was let out only while dig ran, then the server and the tunnel.
+  assert.deepEqual(t.read('pf.at-dig').split('\n').slice(0, -1), pf.rules().replace(`${pf.SESSION_MARK}\n`, `${pf.SESSION_MARK}\n${pf.RESOLVE_RULE}\n`).split('\n').slice(0, -1));
+  assert.equal(t.read('pf.loaded'), pf.rules().replace(`${pf.SESSION_MARK}\n`,
+    `${pf.SESSION_MARK}\n${pf.sessionRules('utun9', [{ ip: '203.0.113.7', port: 51820 }]).join('\n')}\n`));
+  assert.ok(t.calls().indexOf(`pfctl -q -a com.apple/org.novrin.vpn -f -`) < t.calls().findIndex(l => l.startsWith('wg setconf')));
   assert.equal(t.run(['down']).status, 0);
   assert.ok(!t.read('pf.loaded').includes('utun9'));
   t.done();
@@ -159,7 +183,7 @@ test('kill switch rules with anything but pass/block lines are refused', () => {
 test('kill switch off: anchor flushed, token released, boot job and copies gone; restore', () => {
   const t = setup();
   const rules = path.join(t.root, 'rules.pf');
-  fs.writeFileSync(rules, pf.rules([]));
+  fs.writeFileSync(rules, pf.rules());
   assert.equal(t.run(['killswitch-on', '--rules', rules]).status, 0);
   fs.writeFileSync(path.join(t.root, 'calls.log'), '');
   assert.equal(t.run(['restore']).status, 0);

@@ -20,14 +20,13 @@ test('routes: each default route as two halves; full-tunnel flags', () => {
   const split = c.parseConf(conf().replace('AllowedIPs = 0.0.0.0/0', 'AllowedIPs = 10.8.0.0/24'));
   assert.deepEqual(c.routes(split), { routes: ['10.8.0.0/24'], full4: false, full6: false });
 });
-test('the setconf file has keys and peers only, with the server name resolved', () => {
-  const text = c.setconfText(c.parseConf(conf()), { 'home.duckdns.org': '203.0.113.7' });
-  assert.match(text, /Endpoint = 203\.0\.113\.7:51820/);
+test('the setconf file has keys and peers only; the server name is left for the helper', () => {
+  const text = c.setconfText(c.parseConf(conf()));
+  assert.match(text, /^Endpoint = home\.duckdns\.org:51820$/m);
   assert.match(text, new RegExp(`PrivateKey = ${PRIV}`));
   assert.match(text, new RegExp(`PresharedKey = ${PSK}`));
   assert.doesNotMatch(text, /Address|DNS|PostUp/);
-  assert.throws(() => c.setconfText(c.parseConf(conf()), {}), c.ConfError);
-  assert.deepEqual(c.endpointAddresses(c.parseConf(conf()), { 'home.duckdns.org': '203.0.113.7' }), [{ ip: '203.0.113.7', port: 51820 }]);
+  assert.deepEqual(c.endpoints(c.parseConf(conf())), [{ host: 'home.duckdns.org', port: 51820 }]);
 });
 test('IPv6 endpoints in brackets', () => {
   const p = c.parseConf(conf().replace('home.duckdns.org:51820', '[2001:db8::1]:51820'));
