@@ -7,6 +7,14 @@ const { cancelled } = require('./helper');
 const { pickProfile } = require('./settings');
 const { bytes, ago } = require('./status');
 
+// Why the helper could not put the kill switch in force at boot (status.read()'s reason).
+const KS_FAILED = {
+  'pf-disabled': "the Mac's firewall (pf) is turned off. Another app may have turned it off.",
+  'no-anchor': "the Mac's firewall isn't using Apple's rules. Another app may have replaced them.",
+  'not-loaded': "the Mac's firewall refused the rules.",
+  unknown: 'the reason is unknown.',
+};
+
 // status: status.read(); busy: '' | 'connect' | 'disconnect' | 'killswitch'; target: the profile
 // being connected; profiles: [{ name, endpoint }]; settings: settings.load().
 function view({ status, busy = '', target = '', profiles = [], settings, message = '', now = Date.now() / 1000 }) {
@@ -26,6 +34,8 @@ function view({ status, busy = '', target = '', profiles = [], settings, message
     rxText: connected ? bytes(status.rx) : '',
     txText: connected ? bytes(status.tx) : '',
     killswitch: status.killswitch,
+    killswitchWarning: status.killswitch === 'failed'
+      ? `Kill switch NOT in force: ${KS_FAILED[status.reason] || KS_FAILED.unknown}` : '',
     dnsSaved: !!status.dnsSaved,  // DNS servers still to be put back (after a restart or a crash while off)
     profiles: profiles.map(p => ({ name: p.name, endpoint: p.endpoint })),
     connectProfile: pickProfile(names, settings),
@@ -35,7 +45,7 @@ function view({ status, busy = '', target = '', profiles = [], settings, message
 
 // The menu-bar icon (a file in assets/, without .png) and its tooltip.
 function trayLook(v) {
-  const ks = v.killswitch === 'on' ? ' Kill switch on.' : '';
+  const ks = v.killswitch === 'on' ? ' Kill switch on.' : v.killswitchWarning ? ` ${v.killswitchWarning}` : '';
   if (v.state === 'connected') return { image: 'trayOnTemplate', tooltip: `Novrin VPN: connected to ${v.profile} (${v.server}).${ks}` };
   if (v.state === 'connecting') return { image: 'trayOffTemplate', tooltip: `Novrin VPN: connecting to ${v.profile}…${ks}` };
   return { image: 'trayOffTemplate', tooltip: `Novrin VPN: off.${ks}` };

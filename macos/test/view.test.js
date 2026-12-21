@@ -123,3 +123,30 @@ test('tone, isConf, viewKind and styleOf', () => {
   assert.equal(V.styleOf({ colourStyle: 'pink' }), 'novrin');
   assert.deepEqual(V.STYLES, require('../src/core/settings').STYLES);
 });
+
+const WHY = {
+  'pf-disabled': "the Mac's firewall (pf) is turned off. Another app may have turned it off.",
+  'no-anchor': "the Mac's firewall isn't using Apple's rules. Another app may have replaced them.",
+  'not-loaded': "the Mac's firewall refused the rules.",
+  unknown: 'the reason is unknown.',
+};
+const failedKs = (reason, o) => state({ status: { ...OFF, killswitch: 'failed', reason }, ...o });
+
+test('kill switch failed at boot: the tile stays on, warns and offers a retry', () => {
+  for (const [reason, why] of Object.entries(WHY)) {
+    assert.deepEqual(V.tiles(failedKs(reason)).killswitch, { on: true, disabled: false, status: `Kill switch NOT in force: ${why}`,
+      kind: 'attn', retry: { label: 'Try again', action: 'killswitch', args: { on: true }, disabled: false } });
+  }
+  assert.equal(V.tiles(failedKs('no-anchor', { busy: 'killswitch' })).killswitch.retry.disabled, true);
+  assert.equal(V.tiles(state()).killswitch.retry, undefined);
+});
+
+test('kill switch failed at boot: the popover warns, and nothing says it is blocking', () => {
+  const v = failedKs('not-loaded');
+  const c = V.compact(v, 1000);
+  assert.deepEqual([c.dot, c.hint], ['attn', `Kill switch NOT in force: ${WHY['not-loaded']}`]);
+  assert.equal(V.hero(v, 1000).detail, '');
+  const up = V.compact(state({ status: { ...UP, killswitch: 'failed', reason: 'pf-disabled' } }), 1000);
+  assert.deepEqual([up.dot, up.hint], ['attn', `Kill switch NOT in force: ${WHY['pf-disabled']}`]);
+});
+

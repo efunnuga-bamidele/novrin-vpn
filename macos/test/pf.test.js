@@ -31,6 +31,9 @@ test('session rules: each resolved server, then the tunnel; bad endpoints are re
   assert.deepEqual(pf.sessionRules('utun5', [{ ip: '203.0.113.7', port: 51820 }, { ip: '2001:db8::1', port: 1 }]), [
     'pass out quick inet proto udp from any to 203.0.113.7 port 51820',
     'pass out quick inet6 proto udp from any to 2001:db8::1 port 1', 'pass quick on utun5 all']);
+  assert.deepEqual(pf.sessionRules('', [{ ip: '203.0.113.7', port: 51820 }], true), [
+    'anchor "resolve"', 'pass out quick inet proto udp from any to 203.0.113.7 port 51820']);
+  assert.deepEqual(pf.sessionRules(undefined), []);
   assert.throws(() => pf.sessionRules('utun5', [{ ip: 'host', port: 1 }]));
   assert.throws(() => pf.sessionRules('utun5', [{ ip: '1.2.3.4', port: 0 }]));
 });

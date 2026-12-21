@@ -204,6 +204,7 @@ else {
         v.state === 'off' ? { label: 'Connect', enabled: !!v.connectProfile && !now.busy, click: () => run('connect') }
           : { label: 'Disconnect', enabled: !now.busy, click: () => run('disconnect') },
         ...(v.state === 'off' && v.dnsSaved ? [{ label: 'Restore network settings', enabled: !now.busy, click: () => run('repair') }] : []),
+        ...(v.killswitch === 'failed' ? [{ label: 'Try again', enabled: !now.busy, click: () => run('killswitch', { on: true }) }] : []),
         { type: 'separator' }, { label: 'Quit Novrin VPN', role: 'quit' }]));
     });
     refresh();

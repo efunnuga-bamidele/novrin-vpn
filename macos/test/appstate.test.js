@@ -60,3 +60,12 @@ test('actionError: a cancelled prompt is calm, profile errors as they are, keys 
   assert.ok(!e.message.includes(PRIV));
   assert.match(e.message, /\[hidden\]/);
 });
+
+test('trayLook: a kill switch that failed at boot is warned of in the tooltip', () => {
+  const tip = reason => trayLook(view({ status: { ...OFF, killswitch: 'failed', reason }, profiles: PROFILES, settings: SETTINGS })).tooltip;
+  assert.equal(tip('pf-disabled'), "Novrin VPN: off. Kill switch NOT in force: the Mac's firewall (pf) is turned off. Another app may have turned it off.");
+  assert.equal(tip('no-anchor'), "Novrin VPN: off. Kill switch NOT in force: the Mac's firewall isn't using Apple's rules. Another app may have replaced them.");
+  assert.equal(tip('not-loaded'), "Novrin VPN: off. Kill switch NOT in force: the Mac's firewall refused the rules.");
+  assert.equal(tip('unknown'), 'Novrin VPN: off. Kill switch NOT in force: the reason is unknown.');
+});
+

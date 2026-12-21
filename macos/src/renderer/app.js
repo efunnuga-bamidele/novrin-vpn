@@ -58,6 +58,9 @@ function renderWindow(v) {
   tileStatus($('tile-profiles'), t.profiles.status, t.profiles.kind);
   tileStatus($('tile-kill'), t.killswitch.status, t.killswitch.kind);
   setSwitch($('kill-switch'), t.killswitch.on, t.killswitch.disabled);
+  const retry = t.killswitch.retry;
+  $('kill-retry').hidden = !retry;
+  $('kill-retry').disabled = !retry || retry.disabled;
   tileStatus($('tile-reconnect'), t.reconnect.status, t.reconnect.kind);
   setSwitch($('reconnect-switch'), t.reconnect.on, false);
   tileStatus($('tile-server'), t.server.status, t.server.kind);
@@ -230,6 +233,7 @@ for (const b of document.querySelectorAll('.note-close')) b.addEventListener('cl
 $('tile-profiles').onclick = () => openPage('profiles');
 $('import').onclick = () => act('import', {});
 $('kill-switch').onclick = () => act('killswitch', { on: $('kill-switch').getAttribute('aria-checked') !== 'true' });
+$('kill-retry').onclick = () => act('killswitch', { on: true });
 $('reconnect-switch').onclick = () => act('settings', { reconnectLast: $('reconnect-switch').getAttribute('aria-checked') !== 'true' });
 $('login-switch').onclick = () => act('settings', { openAtLogin: $('login-switch').getAttribute('aria-checked') !== 'true' });
 const runAction = b => () => { if (b.dataset.action) act(b.dataset.action, {}); };

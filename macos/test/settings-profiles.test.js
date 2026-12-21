@@ -63,3 +63,16 @@ test('status: connected only while the tunnel interface is there', () => {
   assert.equal(status.ago(90, 100), '10 s ago');
   fs.rmSync(d, { recursive: true });
 });
+
+test('status: a kill switch that failed at boot is reported with its reason, never as off', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'nvpn-ks-'));
+  const read = text => { fs.writeFileSync(path.join(d, 'killswitch'), text); return status.read(d, () => false); };
+  for (const reason of ['pf-disabled', 'no-anchor', 'not-loaded']) {
+    const s = read(`state=failed\nreason=${reason}\n`);
+    assert.deepEqual([s.killswitch, s.reason], ['failed', reason]);
+  }
+  for (const text of ['state=failed\nreason=<b>other</b>\n', 'state=failed\n']) assert.equal(read(text).reason, 'unknown');
+  assert.equal(read('state=off\n').killswitch, 'off');
+  assert.equal(read('state=loaded\n').killswitch, 'on');
+  fs.rmSync(d, { recursive: true, force: true });
+});

@@ -33,6 +33,9 @@
   // The kill switch is blocking while it is on and no tunnel is up.
   const blocking = v => v.killswitch === 'on' && v.state !== 'connected';
 
+  // On, but the helper could not put it in force at boot: never shown as off, nor as blocking.
+  const failed = v => v.killswitch === 'failed';
+
   // The hero card: its mode (the gradient), the chip's word and three lines.
   function hero(v, now) {
     const mode = v.state;
@@ -70,9 +73,10 @@
     return {
       profiles: { status: n ? plural(n, 'profile', 'profiles') : 'None yet', kind: n ? 'ok' : 'off' },
       killswitch: {
-        on: v.killswitch === 'on', disabled: !!v.busy,
-        status: blocking(v) ? 'Blocking the internet' : 'Blocks the internet if the tunnel drops',
-        kind: blocking(v) ? 'attn' : v.killswitch === 'on' ? 'ok' : 'off',
+        on: v.killswitch === 'on' || failed(v), disabled: !!v.busy,
+        status: failed(v) ? v.killswitchWarning : blocking(v) ? 'Blocking the internet' : 'Blocks the internet if the tunnel drops',
+        kind: failed(v) || blocking(v) ? 'attn' : v.killswitch === 'on' ? 'ok' : 'off',
+        ...(failed(v) ? { retry: { label: 'Try again', action: 'killswitch', args: { on: true }, disabled: !!v.busy } } : {}),
       },
       reconnect: {
         on: !!v.settings.reconnectLast,
@@ -90,12 +94,12 @@
   // The popover: a status dot, a state line and a line under it.
   function compact(v, now) {
     const h = hero(v, now);
-    const dot = v.state === 'connected' ? 'ok' : v.state === 'connecting' ? 'connecting' : blocking(v) ? 'attn' : 'off';
+    const dot = failed(v) ? 'attn' : v.state === 'connected' ? 'ok' : v.state === 'connecting' ? 'connecting' : blocking(v) ? 'attn' : 'off';
     const line = v.state === 'connected' ? 'Connected' : h.headline;
     const sub = v.state === 'off' ? (v.profiles.length ? h.subline : '')
       : `${v.profile}${v.server ? ` · exit ${host(v.server)}` : ''}`;
     const detail = v.state === 'connected' ? `WireGuard · ${elapsed(v.since, now)}` : '';
-    const hint = v.state !== 'off' ? '' : blocking(v) ? BLOCKING : v.profiles.length ? '' : 'Open Novrin VPN to import a profile.';
+    const hint = failed(v) ? v.killswitchWarning : v.state !== 'off' ? '' : blocking(v) ? BLOCKING : v.profiles.length ? '' : 'Open Novrin VPN to import a profile.';
     return { dot, line, sub, detail, hint };
   }
 
