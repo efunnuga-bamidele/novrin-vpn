@@ -37,7 +37,7 @@ esac`);
   stub(stubs, 'pfctl', `case "$*" in
   "-s rules") echo 'anchor "com.apple/*" all' ;;
   -E) echo "No ALTQ support in kernel"; echo "Token : 12345" ;;
-  *"-f -") cat > "${root}/pf.loaded" ;;
+  *"-f -") [[ -e "${root}/pf-fail" ]] && exit 1; cat > "${root}/pf.loaded" ;;
 esac`);
   stub(stubs, 'launchctl', '');
   // dig: notes the pf rules loaded while it runs; home.duckdns.org is 203.0.113.7 unless dig-fail.
@@ -200,6 +200,32 @@ test('kill switch off: anchor flushed, token released, boot job and copies gone;
   fs.writeFileSync(path.join(t.root, 'calls.log'), '');
   assert.equal(t.run(['restore']).status, 0);
   assert.deepEqual(t.calls().filter(Boolean), [], 'restore does nothing once the kill switch is off');
+  t.done();
+});
+
+test('kill switch on that pf refuses: rules, boot job and record are undone, and it fails', () => {
+  const t = setup();
+  const rules = path.join(t.root, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  fs.writeFileSync(path.join(t.root, 'pf-fail'), '');
+  const r = t.run(['killswitch-on', '--rules', rules]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /pf refused/);
+  for (const gone of ['Library/LaunchDaemons/org.novrin.vpn.killswitch.plist', 'Library/Application Support/Novrin VPN/killswitch.pf']) {
+    assert.ok(!t.exists(gone), `${gone} is left after pf refused the rules`);
+  }
+  assert.equal(t.read('var/run/novrin-vpn/killswitch'), 'state=off\n');
+  t.done();
+});
+
+test('paths with parentheses ("Novrin VPN (1).app") are taken, on both sides', () => {
+  const t = setup();
+  const dir = path.join(t.root, 'Novrin VPN (1)');
+  fs.mkdirSync(dir);
+  const rules = path.join(dir, 'rules.pf');
+  fs.writeFileSync(rules, pf.rules());
+  const r = t.run(['killswitch-on', '--rules', rules]);
+  assert.equal(r.status, 0, r.stderr);
   t.done();
 });
 

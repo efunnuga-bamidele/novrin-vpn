@@ -31,6 +31,11 @@ test('osascript: quoted for the shell, then for AppleScript, with the admin prom
   assert.equal(h.shellQuote("a'b"), `'a'\\''b'`);
   assert.throws(() => h.osascript('/x/"; do shell script "id', ['down']));
 });
+test('paths with parentheses ("Novrin VPN (1).app") are taken and quoted', () => {
+  const helperPath = '/Applications/Novrin VPN (1).app/Contents/Resources/novrin-vpn-helper';
+  assert.ok(h.osascript(helperPath, h.killswitchOnArgs('/Users/a/Novrin VPN (1)/r.pf')).includes(`'${helperPath}' 'killswitch-on' '--rules' '/Users/a/Novrin VPN (1)/r.pf'`));
+  assert.throws(() => h.osascript('/x/$(id)', ['down']));
+});
 test('a cancelled password prompt is recognised', () => {
   assert.ok(h.cancelled({ stderr: 'execution error: User canceled. (-128)' }));
   assert.ok(!h.cancelled({ stderr: 'novrin-vpn-helper: pf refused' }));
