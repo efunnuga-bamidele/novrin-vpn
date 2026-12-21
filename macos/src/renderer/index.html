@@ -1,29 +1,135 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-style="novrin">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
   <title>Novrin VPN</title>
-  <style>body { font: 13px -apple-system, sans-serif; margin: 12px; } li { margin: 4px 0; } #drop.over { outline: 2px dashed #888; }</style>
+  <link rel="stylesheet" href="style.css">
 </head>
+<!-- Novrin VPN for Mac: one page for the window (?view=main) and the menu-bar popover
+     (?view=popover). The look is the Novrin kit of the Linux app. Original Novrin work. -->
 <body>
-  <!-- A placeholder page: the real interface replaces it. -->
-  <div id="drop">
-    <h3>Novrin VPN</h3>
-    <p id="status">…</p>
-    <p id="detail"></p>
-    <p id="message"></p>
-    <p>
-      <button id="connect">Connect</button>
-      <button id="disconnect">Disconnect</button>
-      <label><input type="checkbox" id="killswitch"> Kill switch</label>
-    </p>
-    <ul id="profiles"></ul>
-    <p><button id="import">Import profile…</button> or drop a .conf file here</p>
-    <p><label><input type="checkbox" id="reconnectLast"> Reconnect to my last profile</label></p>
-    <p><label><input type="checkbox" id="openAtLogin"> Open at login</label></p>
-    <p><button id="open">Open window</button> <button id="quit">Quit</button></p>
+  <div class="backdrop" aria-hidden="true"><i class="glow glow-tl"></i><i class="glow glow-br"></i></div>
+
+  <!-- ===== Window: the app ===== -->
+  <div id="app" class="app" hidden>
+    <nav class="rail" aria-label="Sections">
+      <button class="rail-btn" data-open="home" aria-label="Home" title="Home" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>
+      </button>
+      <button class="rail-btn" data-open="profiles" aria-label="Profiles" title="Profiles">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>
+      </button>
+      <button class="rail-btn" data-open="settings" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>
+      </button>
+    </nav>
+
+    <main class="home">
+      <section id="hero" class="hero" data-mode="off" aria-live="polite">
+        <i class="hero-bg hero-off"></i><i class="hero-bg hero-connecting"></i><i class="hero-bg hero-connected"></i>
+        <div class="hero-text">
+          <span class="chip"><i class="dot" data-kind="off"></i><span id="overline">Off</span></span>
+          <h1 id="headline">…</h1>
+          <p id="subline" class="subline"></p>
+          <p id="detail" class="detail"></p>
+        </div>
+        <div class="emblem" aria-hidden="true">
+          <i class="ring ring-1"></i><i class="ring ring-2"></i><i class="emblem-glow"></i>
+          <img id="globe" src="images/globe-off.svg" alt="">
+        </div>
+        <button id="round" class="round" data-mode="idle">
+          <i class="halo"></i><i class="ring-track"></i><span class="face"><span id="round-label">Connect</span></span>
+        </button>
+      </section>
+
+      <section class="tiles" aria-label="Options">
+        <button id="tile-profiles" class="tile tile-button">
+          <span class="tile-title">Profiles</span>
+          <img class="tile-emblem" src="images/emblem-key.svg" alt="">
+          <span class="tile-status"><i class="dot"></i><span></span></span>
+        </button>
+        <div id="tile-kill" class="tile">
+          <span class="tile-title" id="kill-title">Kill switch</span>
+          <img class="tile-emblem" src="images/emblem-kill-switch.svg" alt="">
+          <button id="kill-switch" class="switch tile-switch" role="switch" aria-checked="false" aria-labelledby="kill-title"><i></i></button>
+          <span class="tile-status"><i class="dot"></i><span></span></span>
+        </div>
+        <div id="tile-reconnect" class="tile">
+          <span class="tile-title" id="reconnect-title">Reconnect to my last profile</span>
+          <img class="tile-emblem" src="images/emblem-refresh.svg" alt="">
+          <button id="reconnect-switch" class="switch tile-switch" role="switch" aria-checked="false" aria-labelledby="reconnect-title"><i></i></button>
+          <span class="tile-status"><span></span></span>
+        </div>
+        <div id="tile-server" class="tile">
+          <span class="tile-title">Server</span>
+          <img class="tile-emblem" src="images/emblem-location.svg" alt="">
+          <dl class="tile-rows"></dl>
+          <span class="tile-status"><i class="dot"></i><span></span></span>
+        </div>
+      </section>
+
+      <div class="action-bar">
+        <p class="note" role="status" hidden><span class="note-text"></span><button class="note-close" aria-label="Close" title="Close">×</button></p>
+      </div>
+    </main>
   </div>
+
+  <!-- ===== Menu-bar popover: compact ===== -->
+  <div id="pop" class="pop" hidden>
+    <header class="pop-head"><span class="brand">Novrin VPN</span><span id="pop-overline" class="pop-overline">Off</span></header>
+    <div class="pop-emblem" aria-hidden="true"><i class="emblem-glow"></i><img id="pop-globe" src="images/globe-off.svg" alt=""></div>
+    <div class="pop-status" aria-live="polite">
+      <p class="pop-line"><i id="pop-dot" class="dot" data-kind="off"></i><span id="pop-line">…</span></p>
+      <p id="pop-sub" class="pop-sub"></p>
+      <p id="pop-detail" class="pop-detail"></p>
+    </div>
+    <button id="pop-action" class="pill primary">Connect</button>
+    <p id="pop-hint" class="pop-hint"></p>
+    <p class="note" role="status" hidden><span class="note-text"></span><button class="note-close" aria-label="Close" title="Close">×</button></p>
+    <footer class="pop-foot">
+      <button id="pop-open" class="pill">Open Novrin VPN</button>
+      <button id="pop-quit" class="link">Quit</button>
+    </footer>
+  </div>
+
+  <!-- ===== Sheets and dialogs ===== -->
+  <dialog id="sheet-profiles" class="sheet" aria-labelledby="profiles-title">
+    <header class="sheet-head"><h2 id="profiles-title">Profiles</h2><button class="close" data-close aria-label="Close" title="Close">×</button></header>
+    <p class="sheet-intro">Each profile is a .conf file made by your Novrin Server PC. You can also drop one on this window.</p>
+    <button id="import" class="pill primary">Import…</button>
+    <ul id="profile-list" class="list"></ul>
+    <p id="profiles-empty" class="sheet-empty" hidden>None yet.</p>
+  </dialog>
+
+  <dialog id="sheet-settings" class="sheet" aria-labelledby="settings-title">
+    <header class="sheet-head"><h2 id="settings-title">Settings</h2><button class="close" data-close aria-label="Close" title="Close">×</button></header>
+    <div class="row">
+      <div><p class="row-title">Profiles</p><p class="row-sub">Import or remove the files from your server</p></div>
+      <button class="pill" data-open="profiles">Open</button>
+    </div>
+    <div class="row">
+      <div><p class="row-title" id="style-title">Colour style</p><p class="row-sub" id="style-name">Novrin</p></div>
+      <div id="swatches" class="swatches" role="radiogroup" aria-labelledby="style-title"></div>
+    </div>
+    <div class="row">
+      <div><p class="row-title" id="login-title">Open at login</p><p class="row-sub">Novrin VPN waits in the menu bar</p></div>
+      <button id="login-switch" class="switch" role="switch" aria-checked="false" aria-labelledby="login-title"><i></i></button>
+    </div>
+    <div class="row">
+      <div><p class="row-title">About</p><p class="row-sub">Novrin VPN connects you to your own Novrin Server, at home or away</p></div>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-remove" class="dialog" aria-labelledby="remove-title">
+    <h2 id="remove-title">Remove?</h2>
+    <p>To use it again, import its file again.</p>
+    <div class="dialog-buttons"><button class="pill" data-close>Cancel</button><button id="remove-yes" class="pill danger">Remove</button></div>
+  </dialog>
+
+  <div id="drop" class="drop" hidden><p>Drop a .conf file to import it</p></div>
+
+  <script src="view.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

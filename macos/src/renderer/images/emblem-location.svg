@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<!-- Novrin VPN emblem: location. Original Novrin work. -->
+<defs>
+<linearGradient id="b" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#a5bdff"/><stop offset=".48" stop-color="#3554d1"/><stop offset="1" stop-color="#16206b"/></linearGradient>
+<linearGradient id="h" x1="0" y1="0" x2="0" y2=".55"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="s" cx=".5" cy="1.05" r=".7"><stop offset="0" stop-color="#16206b" stop-opacity=".9"/><stop offset="1" stop-color="#16206b" stop-opacity="0"/></radialGradient>
+<linearGradient id="w" gradientUnits="userSpaceOnUse" x1="0" y1="-24" x2="0" y2="24"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#d4e0ff"/></linearGradient>
+</defs>
+<g><path d="M60 16A44 44 0 1 1 59.99 16Z" fill="url(#b)"/><path d="M60 16A44 44 0 1 1 59.99 16Z" fill="url(#s)"/></g>
+<path d="M60 16A44 44 0 1 1 59.99 16Z" fill="url(#h)"/>
+<path d="M60 16A44 44 0 1 1 59.99 16Z" fill="none" stroke="#fff" stroke-opacity=".32" stroke-width="1.5"/>
+<g transform="translate(60 63)" opacity=".42"><path d="M0 21C-9 13 -16 5 -16 -5A16 16 0 0 1 16 -5C16 5 9 13 0 21Z" stroke="#16206b" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="0" cy="-5" r="4.5" fill="#16206b"/></g>
+<g transform="translate(60 60)"><path d="M0 21C-9 13 -16 5 -16 -5A16 16 0 0 1 16 -5C16 5 9 13 0 21Z" stroke="url(#w)" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="0" cy="-5" r="4.5" fill="url(#w)"/></g>
+</svg>
