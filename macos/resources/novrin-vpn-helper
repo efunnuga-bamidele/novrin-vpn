@@ -1,0 +1,309 @@
+#!/bin/bash
+# novrin-vpn-helper: Novrin VPN for Mac's root helper (bash 3.2; run by the app through
+# osascript "do shell script ... with administrator privileges", so every run asks for a password).
+#   up --profile NAME --server HOST:PORT --conf FILE --addr CIDR... [--dns IP...] [--mtu N]
+#      --route CIDR... --endpoint IP:PORT...
+#                     what wg-quick does on macOS: wireguard-go on a new utun, `wg setconf` with the
+#                     keys-and-peers file the app wrote, the addresses, a host route to each server
+#                     through the old gateway, the routes (0.0.0.0/0 as 0.0.0.0/1 + 128.0.0.0/1, ::/0
+#                     as ::/1 + 8000::/1), and the DNS servers on every network service (put back on down)
+#   down              take the tunnel down and put the DNS servers back
+#   killswitch-on --rules FILE
+#                     load the app's pf rules into the anchor com.apple/org.novrin.vpn, enable pf, and
+#                     install a LaunchDaemon (and a root-owned copy of this helper) that loads them at boot
+#   killswitch-off    remove the rules, the LaunchDaemon and the copy; pf goes back to how it was
+#   restore           at boot (the LaunchDaemon): load the saved rules again
+# Records for the app (readable by all, never a key) in /var/run/novrin-vpn: state, stats, killswitch.
+# Exit status: 0 done, 1 failed or refused, 2 usage.
+set -u
+umask 022
+
+# Tests point every path into a temporary folder and use stand-ins on PATH; a root run never does.
+ROOT=""
+if [[ -n "${NOVRIN_VPN_TEST_ROOT:-}" && "${EUID}" -ne 0 ]]; then
+    ROOT="${NOVRIN_VPN_TEST_ROOT}"
+else
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    export PATH
+fi
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
+BIN="${HERE}/bin"
+if [[ -n "${ROOT}" ]]; then BIN="${ROOT}/bin"; fi
+RUN="${ROOT}/var/run/novrin-vpn"
+WG_RUN="${ROOT}/var/run/wireguard"
+SUPPORT="${ROOT}/Library/Application Support/Novrin VPN"
+LABEL=org.novrin.vpn.killswitch
+DAEMON_DIR="${ROOT}/Library/LaunchDaemons"
+DAEMON="${DAEMON_DIR}/${LABEL}.plist"
+ANCHOR=com.apple/org.novrin.vpn
+SESSION_MARK='# session rules (the tunnel), added by the helper'
+
+NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,47}$'
+HOST_RE='^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9][0-9]{0,4}$'
+IFACE_RE='^utun[0-9]{1,3}$'
+PATH_RE='^/[A-Za-z0-9 ._/+-]{1,255}$'
+RULE_RE='^(pass|block) [A-Za-z0-9 ._:/{},-]+$'
+GW4_RE='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+GW6_RE='^[0-9A-Fa-f:]{2,39}(%[A-Za-z0-9]{1,15})?$'
+
+usage() {
+    echo "usage: novrin-vpn-helper up --profile NAME --server HOST:PORT --conf FILE --addr CIDR... [--dns IP...] [--mtu N] --route CIDR... --endpoint IP:PORT..." >&2
+    echo "       novrin-vpn-helper down | killswitch-on --rules FILE | killswitch-off | restore" >&2
+    exit 2
+}
+err() { echo "novrin-vpn-helper: $*" >&2; }
+redact() { sed -E 's#[A-Za-z0-9+/]{42,43}=#[hidden]#g'; }
+# Deletes files by name in this helper's own folders only; never a path built from an empty value.
+remove_in() {  # DIR NAME...
+    local dir="$1" name
+    shift
+    case "${dir}" in "${RUN}"|"${WG_RUN}"|"${SUPPORT}"|"${DAEMON_DIR}") ;; *) return 1 ;; esac
+    [[ "${dir}" == /?* ]] || return 1
+    for name in "$@"; do
+        [[ -n "${name}" && "${name}" != */* && "${name}" != . && "${name}" != .. ]] || continue
+        /bin/rm -f -- "${dir}/${name}"
+    done
+}
+
+# --- Checks -----------------------------------------------------------------------------------
+is_v4() {  # ADDRESS: four parts 0-255, no leading zeros
+    local IFS=. part
+    [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    for part in $1; do
+        [[ "${part}" == 0 || ( "${part}" != 0* && "${part}" -le 255 ) ]] || return 1
+    done
+}
+is_v6() { [[ "$1" == *:* && "$1" =~ ^[0-9A-Fa-f:]{2,39}$ ]]; }
+is_cidr() {  # CIDR: an address with a prefix in range
+    local ip="${1%/*}" bits="${1##*/}"
+    [[ "$1" == */* && "${bits}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+    if is_v4 "${ip}"; then [[ "${bits}" -le 32 ]]; elif is_v6 "${ip}"; then [[ "${bits}" -le 128 ]]; else return 1; fi
+}
+is_endpoint() {  # IP:PORT or [IPv6]:PORT
+    local host="${1%:*}" port="${1##*:}"
+    [[ "$1" == *:* && "${port}" =~ ^[1-9][0-9]{0,4}$ && "${port}" -le 65535 ]] || return 1
+    if [[ "${host}" == \[*\] ]]; then is_v6 "${host:1:${#host}-2}"; else is_v4 "${host}"; fi
+}
+is_file() {  # PATH: an absolute path without . or .., a regular file (not a link), at most 64 KiB
+    [[ "$1" =~ ${PATH_RE} && "$1" != *"/../"* && "$1" != *"/./"* && "$1" != *"/.." ]] || return 1
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    [[ "$(wc -c < "$1" | tr -d ' ')" -le 65536 ]]
+}
+need_root() {
+    if [[ "${EUID}" -ne 0 && -z "${ROOT}" ]]; then err "this runs as root (the app asks for your password)"; exit 1; fi
+}
+
+# --- Records ----------------------------------------------------------------------------------
+record() {  # NAME, then KEY=VALUE lines on stdin: written whole, readable by all
+    local tmp
+    { mkdir -p "${RUN}" && chmod 0755 "${RUN}"; } || return 1
+    tmp="$(mktemp "${RUN}/.rec.XXXXXX")" || return 1
+    { cat > "${tmp}" && chmod 0644 "${tmp}" && mv -f "${tmp}" "${RUN}/$1"; } || { remove_in "${RUN}" "${tmp##*/}"; return 1; }
+}
+state_get() {  # KEY [NAME]: every value of KEY in that record (state by default), one per line
+    [[ -f "${RUN}/${2:-state}" ]] || return 0
+    sed -n "s/^$1=//p" "${RUN}/${2:-state}"
+}
+
+# --- DNS --------------------------------------------------------------------------------------
+services() { networksetup -listallnetworkservices 2>/dev/null | sed '1d' | grep -v '^\*'; }
+dns_set() {  # IP...: on every network service; what each had is saved first
+    local svc cur
+    : > "${RUN}/dns.saved" || return 1
+    while IFS= read -r svc; do
+        [[ -n "${svc}" ]] || continue
+        cur="$(networksetup -getdnsservers "${svc}" 2>/dev/null | tr '\n' ' ')"
+        cur="${cur% }"
+        [[ "${cur}" =~ ^[0-9A-Fa-f:.\ ]+$ ]] || cur=Empty  # "There aren't any DNS Servers set on ..."
+        printf '%s\t%s\n' "${svc}" "${cur}" >> "${RUN}/dns.saved"
+        networksetup -setdnsservers "${svc}" "$@" >/dev/null 2>&1 || err "could not set the DNS servers of ${svc}"
+    done < <(services)
+}
+dns_restore() {
+    local svc cur
+    local -a servers
+    [[ -f "${RUN}/dns.saved" ]] || return 0
+    while IFS=$'\t' read -r svc cur; do
+        [[ -n "${svc}" ]] || continue
+        read -r -a servers <<< "${cur:-Empty}"
+        networksetup -setdnsservers "${svc}" "${servers[@]}" >/dev/null 2>&1 || err "could not put back the DNS servers of ${svc}"
+    done < "${RUN}/dns.saved"
+    remove_in "${RUN}" dns.saved
+}
+
+# --- pf (the kill switch) ---------------------------------------------------------------------
+rules_ok() {  # FILE: only comments, blank lines and pass/block rules of plain characters
+    local line
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ -z "${line}" || "${line}" == \#* || "${line}" =~ ${RULE_RE} ]] || return 1
+    done < "$1"
+}
+pf_rules() {  # the saved rules, with "pass quick on IFACE all" at the session line while a tunnel is up
+    local iface
+    iface="$(state_get iface | head -n 1)"
+    if [[ "${iface}" =~ ${IFACE_RE} ]]; then
+        awk -v mark="${SESSION_MARK}" -v rule="pass quick on ${iface} all" '{ print } $0 == mark { print rule }' "${SUPPORT}/killswitch.pf"
+    else
+        cat "${SUPPORT}/killswitch.pf"
+    fi
+}
+pf_load() {  # load the anchor (macOS's own rules first, if pf has none) and enable pf with a token
+    local token
+    if ! pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then
+        pfctl -q -f /etc/pf.conf >/dev/null 2>&1 || err "macOS's own pf rules did not load"
+    fi
+    pf_rules | pfctl -q -a "${ANCHOR}" -f - || { err "pf refused the kill switch rules"; return 1; }
+    if [[ ! -s "${RUN}/pf.token" ]]; then
+        token="$(pfctl -E 2>&1 | sed -n 's/^Token : \([0-9][0-9]*\)$/\1/p' | head -n 1)"
+        if [[ -n "${token}" ]]; then echo "${token}" > "${RUN}/pf.token"; else err "pf gave no enable token"; fi
+    fi
+    echo "state=loaded" | record killswitch
+}
+pf_reload_if_on() {  # after up/down: the tunnel's rule follows the tunnel
+    [[ -f "${SUPPORT}/killswitch.pf" ]] || return 0
+    pf_rules | pfctl -q -a "${ANCHOR}" -f - || err "pf refused the kill switch rules"
+}
+daemon_plist() {
+    cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${LABEL}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>/Library/Application Support/Novrin VPN/novrin-vpn-helper</string>
+		<string>restore</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+}
+killswitch_on() {  # RULES
+    { is_file "$1" && rules_ok "$1"; } || { err "the kill switch rules are not valid"; return 1; }
+    mkdir -p "${SUPPORT}" "${DAEMON_DIR}" "${RUN}" || return 1
+    { cp "$1" "${SUPPORT}/killswitch.pf.new" && chmod 0644 "${SUPPORT}/killswitch.pf.new" \
+        && mv -f "${SUPPORT}/killswitch.pf.new" "${SUPPORT}/killswitch.pf"; } || { err "could not save the rules"; return 1; }
+    # The boot job runs a root-owned copy, never the one inside the app (which the user can change).
+    { cp "$0" "${SUPPORT}/novrin-vpn-helper.new" && chmod 0755 "${SUPPORT}/novrin-vpn-helper.new" \
+        && mv -f "${SUPPORT}/novrin-vpn-helper.new" "${SUPPORT}/novrin-vpn-helper"; } || { err "could not install the boot copy"; return 1; }
+    { daemon_plist > "${DAEMON}.new" && chmod 0644 "${DAEMON}.new" && mv -f "${DAEMON}.new" "${DAEMON}"; } \
+        || { err "could not install the boot job"; return 1; }
+    if [[ -z "${ROOT}" ]]; then chown root:wheel "${SUPPORT}/killswitch.pf" "${SUPPORT}/novrin-vpn-helper" "${DAEMON}"; fi
+    pf_load
+}
+killswitch_off() {  # every step runs, so a half-failed "on" is cleaned up too
+    local token rc=0
+    remove_in "${DAEMON_DIR}" "${LABEL}.plist" || rc=1
+    launchctl bootout "system/${LABEL}" >/dev/null 2>&1
+    pfctl -q -a "${ANCHOR}" -F all >/dev/null 2>&1 || { err "could not remove the kill switch rules"; rc=1; }
+    token="$(cat "${RUN}/pf.token" 2>/dev/null)"
+    if [[ "${token}" =~ ^[0-9]+$ ]]; then pfctl -q -X "${token}" >/dev/null 2>&1 || err "pf's enable token was already released"; fi
+    remove_in "${RUN}" pf.token
+    remove_in "${SUPPORT}" killswitch.pf novrin-vpn-helper
+    echo "state=off" | record killswitch
+    return "${rc}"
+}
+
+# --- The tunnel -------------------------------------------------------------------------------
+gateway() {  # inet|inet6: the default route's gateway now (before the tunnel's routes)
+    route -n get "-$1" default 2>/dev/null | awk '$1 == "gateway:" { print $2; exit }'
+}
+tunnel_down() {
+    local iface ep pid
+    iface="$(state_get iface | head -n 1)"
+    dns_restore
+    while IFS= read -r ep; do
+        if is_v4 "${ep}"; then route -q -n delete -inet "${ep}" >/dev/null 2>&1
+        elif is_v6 "${ep}"; then route -q -n delete -inet6 "${ep}" >/dev/null 2>&1; fi
+    done < <(state_get hostroute)
+    pid="$(state_get pid stats.pid | head -n 1)"
+    if [[ "${pid}" =~ ^[0-9]+$ ]]; then kill "${pid}" >/dev/null 2>&1; fi
+    # wireguard-go stops when its socket goes; the utun and every route through it go with it.
+    if [[ "${iface}" =~ ${IFACE_RE} ]]; then remove_in "${WG_RUN}" "${iface}.sock" "${iface}.name"; fi
+    remove_in "${RUN}" state stats stats.pid tun.name
+    pf_reload_if_on
+    return 0
+}
+stats_once() {  # IFACE: the handshake time and bytes, never a key
+    local hs rx tx
+    hs="$("${BIN}/wg" show "$1" latest-handshakes 2>/dev/null | awk '{ print $2; exit }')"
+    read -r rx tx < <("${BIN}/wg" show "$1" transfer 2>/dev/null | awk '{ r += $2; t += $3 } END { print r + 0, t + 0 }')
+    printf 'handshake=%s\nrx=%s\ntx=%s\n' "${hs}" "${rx:-0}" "${tx:-0}" | record stats
+}
+fail() { err "$1"; tunnel_down; exit 1; }
+tunnel_up() {
+    local profile="" server="" conf="" mtu=1420 iface gw4 gw6 a r e ip out
+    local -a addrs=() dns=() routes=() endpoints=()
+    while [[ $# -gt 0 ]]; do
+        [[ $# -ge 2 ]] || usage
+        case "$1" in
+            --profile) [[ "$2" =~ ${NAME_RE} ]] || usage; profile="$2" ;;
+            --server) [[ "$2" =~ ${HOST_RE} ]] || usage; server="$2" ;;
+            --conf) is_file "$2" || { err "the tunnel file is not valid"; exit 1; }; conf="$2" ;;
+            --addr) is_cidr "$2" || usage; addrs+=("$2") ;;
+            --dns) is_v4 "$2" || is_v6 "$2" || usage; dns+=("$2") ;;
+            --mtu) [[ "$2" =~ ^[0-9]{4}$ && "$2" -ge 1280 && "$2" -le 9000 ]] || usage; mtu="$2" ;;
+            --route) is_cidr "$2" || usage; routes+=("$2") ;;
+            --endpoint) is_endpoint "$2" || usage; endpoints+=("$2") ;;
+            *) usage ;;
+        esac
+        shift 2
+    done
+    [[ -n "${profile}" && -n "${server}" && -n "${conf}" && ${#addrs[@]} -gt 0 && ${#routes[@]} -gt 0 && ${#endpoints[@]} -gt 0 ]] || usage
+    need_root
+    [[ -x "${BIN}/wireguard-go" && -x "${BIN}/wg" ]] || { err "wireguard-go and wg are missing from the app"; exit 1; }
+    if [[ -f "${RUN}/state" ]]; then tunnel_down; fi  # one tunnel at a time
+    { mkdir -p "${RUN}" "${WG_RUN}" && chmod 0755 "${RUN}"; } || exit 1
+    remove_in "${RUN}" tun.name
+    WG_TUN_NAME_FILE="${RUN}/tun.name" "${BIN}/wireguard-go" utun >/dev/null 2>&1 || { err "the tunnel could not start"; exit 1; }
+    iface="$(cat "${RUN}/tun.name" 2>/dev/null)"
+    [[ "${iface}" =~ ${IFACE_RE} ]] || { err "the tunnel did not say its interface"; exit 1; }
+    gw4="$(gateway inet)"; gw6="$(gateway inet6)"
+    { echo "iface=${iface}"; echo "profile=${profile}"; echo "server=${server}"; echo "since=$(date +%s)"; } | record state || exit 1
+    out="$("${BIN}/wg" setconf "${iface}" "${conf}" 2>&1)" || fail "WireGuard refused the profile: $(redact <<< "${out}")"
+    for a in "${addrs[@]}"; do
+        if is_v4 "${a%/*}"; then ifconfig "${iface}" inet "${a}" "${a%/*}" alias || fail "could not set the address ${a}"
+        else ifconfig "${iface}" inet6 "${a}" alias || fail "could not set the address ${a}"; fi
+    done
+    ifconfig "${iface}" mtu "${mtu}" up || fail "could not bring the tunnel up"
+    # Each server stays reachable outside the tunnel, through the gateway the Mac had.
+    for e in "${endpoints[@]}"; do
+        ip="${e%:*}"; ip="${ip#[}"; ip="${ip%]}"
+        if is_v4 "${ip}" && [[ "${gw4}" =~ ${GW4_RE} ]]; then
+            route -q -n add -inet "${ip}" -gateway "${gw4}" >/dev/null || fail "could not route to the server"
+            echo "hostroute=${ip}" >> "${RUN}/state"
+        elif is_v6 "${ip}" && [[ "${gw6}" =~ ${GW6_RE} ]]; then
+            route -q -n add -inet6 "${ip}" -gateway "${gw6}" >/dev/null || fail "could not route to the server"
+            echo "hostroute=${ip}" >> "${RUN}/state"
+        fi
+    done
+    for r in "${routes[@]}"; do
+        if is_v4 "${r%/*}"; then route -q -n add -inet "${r}" -interface "${iface}" >/dev/null || fail "could not add the route ${r}"
+        else route -q -n add -inet6 "${r}" -interface "${iface}" >/dev/null || fail "could not add the route ${r}"; fi
+    done
+    if [[ ${#dns[@]} -gt 0 ]]; then dns_set "${dns[@]}"; fi
+    pf_reload_if_on
+    stats_once "${iface}"
+    # Handshake and transfer for the app every 5 s while the tunnel's socket is there.
+    ( while [[ -S "${WG_RUN}/${iface}.sock" ]]; do sleep 5; stats_once "${iface}"; done ) </dev/null >/dev/null 2>&1 &
+    echo "pid=$!" | record stats.pid
+    echo "iface=${iface}"
+}
+
+case "${1:-}" in
+    up) shift; tunnel_up "$@" ;;
+    down) [[ $# -eq 1 ]] || usage; need_root; tunnel_down ;;
+    killswitch-on) [[ $# -eq 3 && "$2" == --rules ]] || usage; need_root; killswitch_on "$3" ;;
+    killswitch-off) [[ $# -eq 1 ]] || usage; need_root; killswitch_off ;;
+    restore)
+        [[ $# -eq 1 ]] || usage; need_root
+        [[ -f "${SUPPORT}/killswitch.pf" ]] || exit 0
+        remove_in "${RUN}" pf.token  # a token from before the restart means nothing now
+        pf_load ;;
+    *) usage ;;
+esac

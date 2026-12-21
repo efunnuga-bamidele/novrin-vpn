@@ -4,7 +4,7 @@
 const net = require('node:net');
 const { NAME_RE, cidr } = require('./conf');
 
-const PATH_RE = /^\/[A-Za-z0-9 ._/+-]{1,1000}$/;
+const PATH_RE = /^\/[A-Za-z0-9 ._/+-]{1,255}$/;
 const SERVER_RE = /^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{2,39}\]):[1-9]\d{0,4}$/;
 
 function checkPath(p) {
