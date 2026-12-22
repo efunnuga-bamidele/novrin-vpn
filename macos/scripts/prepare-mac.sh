@@ -1,5 +1,5 @@
 #!/bin/bash
-# prepare-mac.sh: gets what the Mac build bundles but git does not keep, before electron-builder runs.
+# prepare-mac.sh: gets what the Mac build bundles but git does not keep, before scripts/build-app.sh runs.
 #   vendor/arm64/wg, vendor/arm64/wireguard-go   Homebrew's WireGuard tools (brew install wireguard-tools),
 #                                                 copied only if they link nothing but macOS's own libraries
 #   build/icon.png                                the app icon, 1024 px, from the Linux icon

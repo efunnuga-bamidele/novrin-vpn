@@ -170,22 +170,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: macos/package-lock.json
+      - name: Get novrin-kit, which the app builds on
+        working-directory: .
+        run: |
+          git clone https://github.com/efunnuga-bamidele/novrin-kit ../novrin-kit
+          git -C ../novrin-kit checkout --detach 7b2c7011645ba85e0b883d45fb2cc3dd92cd6f44
       - name: Install wireguard-tools
         run: brew install wireguard-tools
       - name: Install, test, build the dmg
         run: |
-          npm ci
-          npm test
-          npm run dist:mac
+          node --test test/*.test.js
+          scripts/test.sh
+          scripts/prepare-mac.sh
+          scripts/build-app.sh --dmg
       - name: Verify the app signature
         working-directory: .
-        run: codesign --verify --deep --strict "macos/dist/mac-arm64/Novrin VPN.app"
+        run: codesign --verify --deep --strict "macos/.build/app/Novrin VPN.app"
       - uses: actions/upload-artifact@v4
         with:
           name: novrin-vpn-dmg
-          path: macos/dist/*.dmg
+          path: macos/.build/app/*.dmg
+          include-hidden-files: true
           if-no-files-found: error
 
   release:

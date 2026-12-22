@@ -62,7 +62,7 @@ unsigned `app-release-unsigned.apk`.
 
 Novrin VPN for Mac. Install it from the Novrin Store, or download `novrin-vpn-X.Y.Z-arm64.dmg` from
 the [latest release](https://github.com/efunnuga-bamidele/novrin-vpn/releases/latest) and drag it
-to Applications. Apple Silicon Macs only for now.
+to Applications. It needs macOS 14 or later on an Apple Silicon Mac.
 
 The first time you open it, macOS says it can't check the developer. Open System Settings, then
 Privacy & Security, and choose Open Anyway (on older macOS, right-click the app and choose Open).
@@ -88,11 +88,20 @@ disconnect and connect again: DNS and the route to your server are not re-applie
 Quitting the app leaves a connected tunnel up, so Disconnect first.
 The app runs its helper and WireGuard tools from a root-owned copy in `/Library/Application Support/Novrin VPN/bin`; to uninstall, Disconnect, turn the kill switch off, quit, delete the app, then run `sudo rm -rf "/Library/Application Support/Novrin VPN"`.
 
-The Electron project is in `macos/` (Node 22, Homebrew `wireguard-tools`):
+The app is written in Swift, in `macos/` (Xcode 26 or later, Homebrew `wireguard-tools`). It uses
+[novrin-kit](https://github.com/efunnuga-bamidele/novrin-kit), which must sit next to this repository:
 
 ```
-cd macos && npm ci && npm test && npm run dist:mac
+git clone https://github.com/efunnuga-bamidele/novrin-kit ../novrin-kit
+cd macos
+scripts/prepare-mac.sh                # the WireGuard tools and the icon
+scripts/test.sh                       # the app
+node --test test/*.test.js            # the root helper, with stand-ins for every tool that changes the Mac
+scripts/build-app.sh --dmg            # .build/app/novrin-vpn-X.Y.Z-arm64.dmg
 ```
+
+A debug build works only on a made-up home folder (`NOVRIN_VPN_TRIAL_HOME`), so trying one never
+touches this Mac's network.
 
 ## Layout
 

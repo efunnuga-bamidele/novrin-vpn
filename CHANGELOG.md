@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0
+
+- **Mac**: the app is now native (Swift) instead of Electron: a much smaller download, less memory,
+  and the globe rests while nobody can see it. The animations, words and settings stay the same.
+  - It needs macOS 14 or later.
+  - Your profiles, settings and a connected tunnel carry over. The first time you connect, macOS asks for your
+    Mac password once, so the app can read the earlier version's key: choose Always Allow.
+  - Quitting while a change is under way finishes the change first.
+  - A profile whose name differs only in capitals from a saved one is refused instead of replacing it.
+
 ## 2.1.0
 
 - **New**: Novrin VPN for Mac (Apple Silicon), from the Novrin Store or the release's `.dmg`.

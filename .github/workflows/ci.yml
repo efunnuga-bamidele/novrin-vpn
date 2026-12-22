@@ -103,8 +103,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: macos/package-lock.json
+      - name: Get novrin-kit, which the app builds on
+        working-directory: .
+        run: |
+          git clone https://github.com/efunnuga-bamidele/novrin-kit ../novrin-kit
+          git -C ../novrin-kit checkout --detach 7b2c7011645ba85e0b883d45fb2cc3dd92cd6f44
       - name: Install shellcheck
         run: brew install shellcheck
       - name: shellcheck
@@ -112,5 +115,5 @@ jobs:
       - name: Tests
         working-directory: macos
         run: |
-          npm ci
-          npm test
+          node --test test/*.test.js
+          scripts/test.sh

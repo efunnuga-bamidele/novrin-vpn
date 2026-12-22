@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
-const pf = require('../src/core/pf');
+const pf = require('./reference/pf');
 const { PRIV, PUB } = require('./fixtures');
 
 const HELPER = path.join(__dirname, '..', 'resources', 'novrin-vpn-helper');
@@ -259,7 +259,7 @@ test('arguments that could inject anything are refused before any command runs',
 });
 
 test('the helper and the app agree on which addresses are addresses', () => {
-  const conf = require('../src/core/conf');
+  const conf = require('./reference/conf');
   const t = setup();
   for (const ip of ['10.8.0.1', '2001:db8::1', '::1', '::ffff:1.2.3.4', '::1.2.3.4', 'fe80::1%en0', '1.2.3.04', '256.1.1.1']) {
     const r = t.run(['up', '--dns', ip, '--conf', '/nonexistent']);
