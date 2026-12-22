@@ -1,4 +1,5 @@
 import Foundation
+import MachO
 
 /// The root helper's command line, and the AppleScript that runs it behind macOS's own password prompt. Every value is
 /// checked here, and again by the helper.
@@ -46,31 +47,50 @@ public enum HelperCommand {
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// Installs the three files when they are missing or different, then runs the installed helper.
-    static func rootScript(_ sources: [String: String], _ args: [String], support: String = support) throws -> String {
+    /// The SHA-256 of each of the three files, as `build-app.sh` put them into this program itself. Another program of this
+    /// user can change the files in the app's folder, but not what the running, signed app holds.
+    public static let sums: [String: String] = {
+        var size: UInt = 0
+        guard let header = _dyld_get_image_header(0), let start = header.withMemoryRebound(to: mach_header_64.self, capacity: 1, { getsectiondata($0, "__TEXT", "__novrin_helper", &size) }) else { return [:] }
+        return sums(in: String(decoding: UnsafeBufferPointer(start: start, count: Int(size)), as: UTF8.self))
+    }()
+    /// Lines of a sum and a name, as `shasum` writes them.
+    static func sums(in text: String) -> [String: String] {
+        Dictionary(text.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ")
+            return parts.count == 2 ? (String(parts[1]), String(parts[0])) : nil
+        }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Installs the three files when what is installed is not exactly what this app was made with, then runs the installed
+    /// helper. A copy is checked where only root can change it, before it takes its place.
+    static func rootScript(_ sources: [String: String], _ args: [String], sums: [String: String], support: String = support) throws -> String {
         let top = try path(support), bin = top + "/bin"
         let install = try tools.map { tool in
             let from = quote(try path(sources[tool] ?? "")), to = quote("\(bin)/\(tool)"), new = quote("\(bin)/.\(tool).new")
-            return "{ cmp -s \(from) \(to) || { cp \(from) \(new) && chown root:wheel \(new) && chmod 0755 \(new) && mv -f \(new) \(to); }; }"
+            let sum = sums[tool] ?? ""
+            try check(Shape("[0-9a-f]{64}").matches(sum), "This copy of Novrin VPN is damaged. Download it again. Files")
+            func isRight(_ file: String) -> String { "[ \"$(shasum -a 256 < \(file))\" = '\(sum)  -' ]" }
+            return "{ \(isRight(to)) || { rm -f \(new) && cp \(from) \(new) && chown root:wheel \(new) && chmod 0755 \(new) && { \(isRight(new)) || { rm -f \(new); echo 'novrin-vpn-helper: a file in the app was changed; download Novrin VPN again' >&2; false; }; } && mv -f \(new) \(to); }; }"
         }
         let steps = ["mkdir -p \(quote(bin))", "chown root:wheel \(quote(top)) \(quote(bin))", "chmod 0755 \(quote(top)) \(quote(bin))"] + install
         return steps.joined(separator: " && ") + " || { echo 'novrin-vpn-helper: could not install the helper' >&2; exit 1; }; exec /bin/bash --noprofile --norc "
             + (["\(bin)/novrin-vpn-helper"] + args).map(quote).joined(separator: " ")
     }
     /// That script in an emptied environment: nothing of the caller's reaches a root shell.
-    static func privileged(_ sources: [String: String], _ args: [String], support: String = support, path: String = rootPath) throws -> String {
+    static func privileged(_ sources: [String: String], _ args: [String], sums: [String: String], support: String = support, path: String = rootPath) throws -> String {
         try check(Shape("/[A-Za-z0-9/._-]*(:/[A-Za-z0-9/._-]*)*").matches(path), "A PATH")
-        return "exec /usr/bin/env -i PATH=\(path) HOME=/var/root /bin/sh -c \(quote(try rootScript(sources, args, support: support)))"
+        return "exec /usr/bin/env -i PATH=\(path) HOME=/var/root /bin/sh -c \(quote(try rootScript(sources, args, sums: sums, support: support)))"
     }
-    static func appleScript(_ sources: [String: String], _ args: [String]) throws -> String {
-        let command = try privileged(sources, args).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    static func appleScript(_ sources: [String: String], _ args: [String], sums: [String: String]) throws -> String {
+        let command = try privileged(sources, args, sums: sums).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         return "do shell script \"\(command)\" with administrator privileges with prompt \"Novrin VPN needs your password to change the network.\""
     }
 
     /// Asks for the password and runs the helper. `resources`: the app's Resources folder.
     public static func runAsRoot(_ args: [String], resources: String) async throws {
         let sources = ["novrin-vpn-helper": "\(resources)/novrin-vpn-helper", "wg": "\(resources)/bin/wg", "wireguard-go": "\(resources)/bin/wireguard-go"]
-        try await Command.run("/usr/bin/osascript", ["-e", try appleScript(sources, args)], environment: ["PATH": rootPath])
+        try await Command.run("/usr/bin/osascript", ["-e", try appleScript(sources, args, sums: sums)], environment: ["PATH": rootPath])
     }
 }
 

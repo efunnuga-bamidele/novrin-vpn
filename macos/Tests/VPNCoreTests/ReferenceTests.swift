@@ -3,6 +3,7 @@ import Testing
 @testable import VPNCore
 
 /// What the Electron app (2.1.0) answered to the same questions. The root helper has not changed since, so its input must not either.
+/// Installing it has: since 2.2.0 every file is checked against the sums in the app.
 struct Reference: Decodable, Sendable {
     struct Conf: Decodable, Sendable { let text: String, setconf: String?, args: [String]?, error: String? }
     struct Script: Decodable, Sendable { let args: [String], script: String }
@@ -43,7 +44,9 @@ private func kind(_ dot: Words.Dot?) -> String {
 @Test func theRootCommandIsTheSame() throws {
     let r = Reference.shared.resources
     let sources = ["novrin-vpn-helper": "\(r)/novrin-vpn-helper", "wg": "\(r)/bin/wg", "wireguard-go": "\(r)/bin/wireguard-go"]
-    for one in Reference.shared.commands { #expect(try HelperCommand.appleScript(sources, one.args) == one.script) }
+    let sums = Dictionary(uniqueKeysWithValues: HelperCommand.tools.map { ($0, String(repeating: "a", count: 64)) })
+    func ends(_ script: String) -> [String] { let parts = script.components(separatedBy: "exec /bin/bash "); return [String(script.prefix(80)), parts.count == 2 ? parts[1] : ""] }
+    for one in Reference.shared.commands { #expect(try ends(HelperCommand.appleScript(sources, one.args, sums: sums)) == ends(one.script) && ends(one.script)[1] != "") }
     #expect(try HelperCommand.killSwitchOn(rules: "/Users/a/Novrin VPN (1)/r.pf", uid: 501) == Reference.shared.commands[2].args)
     #expect(KillSwitch.rules == Reference.shared.rules)
 }

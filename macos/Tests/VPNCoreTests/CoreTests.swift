@@ -31,8 +31,10 @@ let secret = String(repeating: "P", count: 42) + "A="
                                    { try up(endpoints: [Endpoint(host: "bad host;id", port: 1)]) }, { try up(endpoints: [Endpoint(host: "-x", port: 1)]) }, { try up(endpoints: [Endpoint(host: "a.b", port: 0)]) }] {
         #expect(throws: HelperCommand.BadValue.self) { try bad() }
     }
-    #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.appleScript(["novrin-vpn-helper": "/x/$(id)", "wg": "/x", "wireguard-go": "/x"], ["down"]) }
-    #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.privileged(["novrin-vpn-helper": "/x", "wg": "/x", "wireguard-go": "/x"], ["down"], path: "/x;id") }
+    let sums = Dictionary(uniqueKeysWithValues: HelperCommand.tools.map { ($0, String(repeating: "a", count: 64)) })
+    #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.appleScript(["novrin-vpn-helper": "/x/$(id)", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: sums) }
+    #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.privileged(["novrin-vpn-helper": "/x", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: sums, path: "/x;id") }
+    for bad in [[:], sums.merging(["wg": "a' ; id"]) { $1 }] { #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.appleScript(["novrin-vpn-helper": "/x", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: bad) } }
 }
 
 @Test func noMessageHoldsAKey() {
@@ -158,6 +160,10 @@ let secret = String(repeating: "P", count: 42) + "A="
     #expect(long.utf8.count == 300000)
 }
 
+@Test func sumsAreRead() {
+    #expect(HelperCommand.sums(in: "abc  wg\ndef  wireguard-go\n\nx\n") == ["wg": "abc", "wireguard-go": "def"])
+    #expect(HelperCommand.sums.isEmpty, "only build-app.sh puts them in")
+}
 /// The privileged command itself, run as this user against made-up folders: chown only writes down what it was asked.
 @Test func theInstallScriptRunsOnlyTheInstalledHelper() async throws {
     let place = Scratch(), root = place.url.resolvingSymlinksInPath().path, helper = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../resources/novrin-vpn-helper").standardized
@@ -170,9 +176,11 @@ let secret = String(repeating: "P", count: 42) + "A="
     place.write("app/wg", "wg 1"); place.write("app/wireguard-go", "go 1")
     place.write("env.sh", ": > '\(root)/marker'\n")
     let sources = Dictionary(uniqueKeysWithValues: HelperCommand.tools.map { ($0, "\(root)/app/\($0)") }), bin = "\(root)/Novrin VPN/bin"
+    func sum(_ tool: String) throws -> String { SHA256.hash(data: try Data(contentsOf: URL(filePath: sources[tool]!))).map { String(format: "%02x", $0) }.joined() }
+    var sums = try Dictionary(uniqueKeysWithValues: HelperCommand.tools.map { ($0, try sum($0)) })
     func run() async throws -> [String] {
         try? files.removeItem(atPath: "\(root)/chown.log")
-        let command = try HelperCommand.privileged(sources, ["version"], support: "\(root)/Novrin VPN", path: "\(root)/stubs:/usr/bin:/bin")
+        let command = try HelperCommand.privileged(sources, ["version"], sums: sums, support: "\(root)/Novrin VPN", path: "\(root)/stubs:/usr/bin:/bin")
         #expect(try await Command.run("/bin/sh", ["-c", command], environment: ["BASH_ENV": "\(root)/env.sh", "PATH": "/usr/bin:/bin"]) == "1\n")
         return try String(contentsOfFile: "\(root)/chown.log", encoding: .utf8).split(separator: "\n").map(String.init)
     }
@@ -180,7 +188,14 @@ let secret = String(repeating: "P", count: 42) + "A="
     #expect(try await run() == [folders] + HelperCommand.tools.map { "root:wheel \(bin)/.\($0).new" })
     #expect(try files.contentsOfDirectory(atPath: bin).sorted() == HelperCommand.tools.sorted())
     #expect(try await run() == [folders], "nothing is installed again when nothing changed")
-    place.write("app/wg", "wg 2")
+    // Changed by someone else: what is installed stays and runs, and the changed file is not looked at
+    place.write("app/wg", "evil")
+    #expect(try await run() == [folders])
+    // Changed when it is needed: refused, and nothing of it stays
+    place.write("Novrin VPN/bin/wg", "an older one")
+    await #expect { _ = try await run() } throws: { ($0 as? CommandFailure)?.said.contains("a file in the app was changed") == true }
+    #expect(try String(contentsOfFile: "\(bin)/wg", encoding: .utf8) == "an older one" && files.contentsOfDirectory(atPath: bin).sorted() == HelperCommand.tools.sorted())
+    place.write("app/wg", "wg 2"); sums["wg"] = try sum("wg") // a new version of the app
     #expect(try await run() == [folders, "root:wheel \(bin)/.wg.new"])
     #expect(try String(contentsOfFile: "\(bin)/wg", encoding: .utf8) == "wg 2")
     #expect(!files.fileExists(atPath: "\(root)/marker"), "nothing of the caller's environment runs")

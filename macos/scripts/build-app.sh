@@ -18,6 +18,17 @@ app="$work/$name.app"
 
 # The WireGuard tools come from Homebrew, for Apple Silicon only.
 build=(swift build -c "$config" --arch arm64 --product NovrinVPN)
+
+# The sums of what runs as root go into the program itself, where no other program can change them; see HelperCommand.swift.
+# The file's name changes with what is in it, so the program is always linked again.
+for tool in wg wireguard-go; do
+  [ -x "vendor/arm64/$tool" ] || { echo "vendor/arm64/$tool is missing: run scripts/prepare-mac.sh" >&2; exit 1; }
+done
+sums="$(cd resources && shasum -a 256 novrin-vpn-helper; cd ../vendor/arm64 && shasum -a 256 wg wireguard-go)"
+mkdir -p .build/sums
+sumfile=".build/sums/$(printf '%s\n' "$sums" | shasum -a 256 | cut -c1-16).txt"
+printf '%s\n' "$sums" > "$sumfile"
+build+=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __novrin_helper -Xlinker "$PWD/$sumfile")
 "${build[@]}"
 binary="$("${build[@]}" --show-bin-path)/NovrinVPN"
 
@@ -32,7 +43,6 @@ esac
 rm -rf "$app" "$work/AppIcon.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin" "$work/AppIcon.iconset"
 for tool in wg wireguard-go; do
-  [ -x "vendor/arm64/$tool" ] || { echo "vendor/arm64/$tool is missing: run scripts/prepare-mac.sh" >&2; exit 1; }
   cp "vendor/arm64/$tool" "$app/Contents/Resources/bin/$tool"
 done
 cp resources/novrin-vpn-helper "$app/Contents/Resources/novrin-vpn-helper"
@@ -71,6 +81,11 @@ codesign --force --options runtime --sign "$sign" "$app"
 signed="$(codesign -dv "$app" 2>&1)"
 [[ "$signed" == *"flags="*"runtime"* ]] || { echo "The app is not signed with the hardened runtime." >&2; exit 1; }
 codesign --verify --strict "$app"
+# What the finished program holds must be the sums of the files beside it.
+for file in novrin-vpn-helper bin/wg bin/wireguard-go; do
+  sum="$(shasum -a 256 < "$app/Contents/Resources/$file")"
+  LC_ALL=C grep -aqF "${sum%% *}  ${file##*/}" "$app/Contents/MacOS/$name" || { echo "The app does not hold the sum of $file." >&2; exit 1; }
+done
 if [ "$dmg" = yes ]; then
   rm -rf "$work/dmg"; mkdir "$work/dmg"
   ditto "$app" "$work/dmg/$name.app"
