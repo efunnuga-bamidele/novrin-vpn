@@ -8,6 +8,7 @@ public enum HelperCommand {
         let what: String
         var errorDescription: String? { "\(what) the helper cannot take." }
     }
+    struct Damaged: Error, LocalizedError { let errorDescription: String? = "This copy of Novrin VPN is damaged. Download it again." }
     private static func check(_ ok: Bool, _ what: String) throws { if !ok { throw BadValue(what: what) } }
     static func path(_ p: String) throws -> String {
         try check(Shape.path.matches(p) && !p.split(separator: "/").contains { $0 == ".." || $0 == "." }, "A file path")
@@ -63,17 +64,18 @@ public enum HelperCommand {
     }
 
     /// Installs the three files when what is installed is not exactly what this app was made with, then runs the installed
-    /// helper. A copy is checked where only root can change it, before it takes its place.
+    /// helper. A copy is checked where only root can change it, before it takes its place, and until then nobody else can open it:
+    /// a program that had it open could change it after the check.
     static func rootScript(_ sources: [String: String], _ args: [String], sums: [String: String], support: String = support) throws -> String {
         let top = try path(support), bin = top + "/bin"
         let install = try tools.map { tool in
             let from = quote(try path(sources[tool] ?? "")), to = quote("\(bin)/\(tool)"), new = quote("\(bin)/.\(tool).new")
             let sum = sums[tool] ?? ""
-            try check(Shape("[0-9a-f]{64}").matches(sum), "This copy of Novrin VPN is damaged. Download it again. Files")
-            func isRight(_ file: String) -> String { "[ \"$(shasum -a 256 < \(file))\" = '\(sum)  -' ]" }
-            return "{ \(isRight(to)) || { rm -f \(new) && cp \(from) \(new) && chown root:wheel \(new) && chmod 0755 \(new) && { \(isRight(new)) || { rm -f \(new); echo 'novrin-vpn-helper: a file in the app was changed; download Novrin VPN again' >&2; false; }; } && mv -f \(new) \(to); }; }"
+            guard Shape("[0-9a-f]{64}").matches(sum) else { throw Damaged() }
+            func isRight(_ file: String) -> String { "[ \"$(shasum -a 256 < \(file) 2>/dev/null)\" = '\(sum)  -' ]" }
+            return "{ \(isRight(to)) || { rm -f \(new) && cp \(from) \(new) && chown root:wheel \(new) && { \(isRight(new)) || { rm -f \(new); echo 'novrin-vpn-helper: a file in the app was changed; download Novrin VPN again' >&2; false; }; } && chmod 0755 \(new) && mv -f \(new) \(to); }; }"
         }
-        let steps = ["mkdir -p \(quote(bin))", "chown root:wheel \(quote(top)) \(quote(bin))", "chmod 0755 \(quote(top)) \(quote(bin))"] + install
+        let steps = ["umask 077", "mkdir -p \(quote(bin))", "chown root:wheel \(quote(top)) \(quote(bin))", "chmod 0755 \(quote(top)) \(quote(bin))"] + install
         return steps.joined(separator: " && ") + " || { echo 'novrin-vpn-helper: could not install the helper' >&2; exit 1; }; exec /bin/bash --noprofile --norc "
             + (["\(bin)/novrin-vpn-helper"] + args).map(quote).joined(separator: " ")
     }

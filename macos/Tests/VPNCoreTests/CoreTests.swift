@@ -34,7 +34,7 @@ let secret = String(repeating: "P", count: 42) + "A="
     let sums = Dictionary(uniqueKeysWithValues: HelperCommand.tools.map { ($0, String(repeating: "a", count: 64)) })
     #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.appleScript(["novrin-vpn-helper": "/x/$(id)", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: sums) }
     #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.privileged(["novrin-vpn-helper": "/x", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: sums, path: "/x;id") }
-    for bad in [[:], sums.merging(["wg": "a' ; id"]) { $1 }] { #expect(throws: HelperCommand.BadValue.self) { try HelperCommand.appleScript(["novrin-vpn-helper": "/x", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: bad) } }
+    for bad in [[:], sums.merging(["wg": "a' ; id"]) { $1 }] { #expect(throws: HelperCommand.Damaged.self) { try HelperCommand.appleScript(["novrin-vpn-helper": "/x", "wg": "/x", "wireguard-go": "/x"], ["down"], sums: bad) } }
 }
 
 @Test func noMessageHoldsAKey() {
@@ -169,11 +169,11 @@ let secret = String(repeating: "P", count: 42) + "A="
     let place = Scratch(), root = place.url.resolvingSymlinksInPath().path, helper = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../resources/novrin-vpn-helper").standardized
     let files = FileManager.default
     for d in ["app", "stubs"] { try files.createDirectory(atPath: "\(root)/\(d)", withIntermediateDirectories: true) }
-    place.write("stubs/chown", "#!/bin/bash\necho \"$*\" >> '\(root)/chown.log'\n")
+    place.write("stubs/chown", "#!/bin/bash\necho \"$*\" >> '\(root)/chown.log'\nfor f in \"$@\"; do case \"$f\" in *.new) stat -f %Lp \"$f\" >> '\(root)/modes.log';; esac; done\n")
     try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: "\(root)/stubs/chown")
     try files.copyItem(atPath: helper.path, toPath: "\(root)/app/novrin-vpn-helper")
     try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: "\(root)/app/novrin-vpn-helper") // the app's copy cannot run
-    place.write("app/wg", "wg 1"); place.write("app/wireguard-go", "go 1")
+    place.write("app/wg", "wg 1"); try files.setAttributes([.posixPermissions: 0o777], ofItemAtPath: "\(root)/app/wg"); place.write("app/wireguard-go", "go 1")
     place.write("env.sh", ": > '\(root)/marker'\n")
     let sources = Dictionary(uniqueKeysWithValues: HelperCommand.tools.map { ($0, "\(root)/app/\($0)") }), bin = "\(root)/Novrin VPN/bin"
     func sum(_ tool: String) throws -> String { SHA256.hash(data: try Data(contentsOf: URL(filePath: sources[tool]!))).map { String(format: "%02x", $0) }.joined() }
@@ -181,12 +181,14 @@ let secret = String(repeating: "P", count: 42) + "A="
     func run() async throws -> [String] {
         try? files.removeItem(atPath: "\(root)/chown.log")
         let command = try HelperCommand.privileged(sources, ["version"], sums: sums, support: "\(root)/Novrin VPN", path: "\(root)/stubs:/usr/bin:/bin")
-        #expect(try await Command.run("/bin/sh", ["-c", command], environment: ["BASH_ENV": "\(root)/env.sh", "PATH": "/usr/bin:/bin"]) == "1\n")
+        #expect(try await Command.run("/bin/sh", ["-c", "umask 0; " + command], environment: ["BASH_ENV": "\(root)/env.sh", "PATH": "/usr/bin:/bin"]) == "1\n")
         return try String(contentsOfFile: "\(root)/chown.log", encoding: .utf8).split(separator: "\n").map(String.init)
     }
     let folders = "root:wheel \(root)/Novrin VPN \(bin)"
     #expect(try await run() == [folders] + HelperCommand.tools.map { "root:wheel \(bin)/.\($0).new" })
     #expect(try files.contentsOfDirectory(atPath: bin).sorted() == HelperCommand.tools.sorted())
+    #expect(try String(contentsOfFile: "\(root)/modes.log", encoding: .utf8).split(separator: "\n").allSatisfy { $0.hasSuffix("00") }, "nobody else can open a copy before it is checked")
+    for tool in HelperCommand.tools { #expect(try files.attributesOfItem(atPath: "\(bin)/\(tool)")[.posixPermissions] as? Int == 0o755) }
     #expect(try await run() == [folders], "nothing is installed again when nothing changed")
     // Changed by someone else: what is installed stays and runs, and the changed file is not looked at
     place.write("app/wg", "evil")

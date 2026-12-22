@@ -19,7 +19,7 @@ app="$work/$name.app"
 # The WireGuard tools come from Homebrew, for Apple Silicon only.
 build=(swift build -c "$config" --arch arm64 --product NovrinVPN)
 
-# The sums of what runs as root go into the program itself, where no other program can change them; see HelperCommand.swift.
+# The sums of what runs as root go into the signed program itself, so changing those files alone gets nothing run; see HelperCommand.swift.
 # The file's name changes with what is in it, so the program is always linked again.
 for tool in wg wireguard-go; do
   [ -x "vendor/arm64/$tool" ] || { echo "vendor/arm64/$tool is missing: run scripts/prepare-mac.sh" >&2; exit 1; }
