@@ -68,7 +68,8 @@ PLIST
 plutil -lint -s "$app/Contents/Info.plist"
 # With the hardened runtime no other program can load its code into the app and read the Keychain as it.
 codesign --force --options runtime --sign "$sign" "$app"
-codesign -dv "$app" 2>&1 | grep -q "flags=.*runtime" || { echo "The app is not signed with the hardened runtime." >&2; exit 1; }
+signed="$(codesign -dv "$app" 2>&1)"
+[[ "$signed" == *"flags="*"runtime"* ]] || { echo "The app is not signed with the hardened runtime." >&2; exit 1; }
 codesign --verify --strict "$app"
 if [ "$dmg" = yes ]; then
   rm -rf "$work/dmg"; mkdir "$work/dmg"
