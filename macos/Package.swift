@@ -14,7 +14,7 @@ let package = Package(
         // Only starts the library above.
         .executableTarget(name: "NovrinVPN", dependencies: ["VPNApp"]),
         .testTarget(name: "VPNCoreTests", dependencies: ["VPNCore", .product(name: "NovrinKit", package: kit)], resources: [.copy("Fixtures")]),
-        .testTarget(name: "VPNAppTests", dependencies: ["VPNApp", "VPNCore", .product(name: "NovrinKit", package: kit)]),
+        .testTarget(name: "VPNAppTests", dependencies: ["VPNApp", "VPNCore", .product(name: "NovrinKit", package: kit)], exclude: ["old-profile.txt"]),
     ],
     swiftLanguageModes: [.v6]
 )

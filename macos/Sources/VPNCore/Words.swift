@@ -64,7 +64,10 @@ public struct Words: Equatable, Sendable {
 
     // MARK: The tiles
 
-    public struct Tile: Equatable, Sendable { public let text: String, dot: Dot? }
+    public struct Tile: Equatable, Sendable {
+        public let text: String, dot: Dot?
+        public init(text: String, dot: Dot?) { self.text = text; self.dot = dot }
+    }
     public var profilesTile: Tile { Tile(text: profiles.isEmpty ? "None yet" : profiles.count == 1 ? "1 profile" : "\(profiles.count) profiles", dot: profiles.isEmpty ? .off : .ok) }
     public var killSwitchTile: Tile {
         if let warning { return Tile(text: warning, dot: .attention) }
