@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import NovrinKit
@@ -147,6 +148,12 @@ private let conf = "[Interface]\nPrivateKey = \(key("P", "A"))\nAddress = 10.8.0
         await m.add([mac.file("home.conf")]); await m.connect(nil)
         #expect(changes >= 3 && m.words.tip == "Novrin VPN: connected to home (home.duckdns.org:51820).")
     }
+}
+
+@MainActor @Test func aQuestionNeverKeepsTheAppFromQuitting() {
+    let (alert, cancel) = Ask.alert("Remove?", "", "Remove", true)
+    #expect(!alert.window.preventsApplicationTerminationWhenModal)
+    #expect(cancel.keyEquivalent == "\r" && alert.buttons[0].keyEquivalent.isEmpty)
 }
 
 @Test func motionStartsAndEndsWhereItShould() {

@@ -75,9 +75,7 @@ import VPNCore
         return .terminateLater
     }
 
-    /// A window with an open question refuses to quit, so the question is answered with Cancel first.
     func quit() {
-        cancelQuestion()
         // Never from inside a task: the app would wait for work that cannot run until it returns.
         RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     }

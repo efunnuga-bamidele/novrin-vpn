@@ -51,10 +51,7 @@ struct InstanceLock {
 @MainActor enum Ask {
     static func confirm(_ message: String, _ detail: String, _ button: String, _ isDangerous: Bool, on window: NSWindow?) async -> Bool {
         guard let window else { return false }
-        let alert = NSAlert()
-        alert.messageText = message; alert.informativeText = detail
-        let yes = alert.addButton(withTitle: button), no = alert.addButton(withTitle: "Cancel")
-        if isDangerous { alert.alertStyle = .warning; yes.hasDestructiveAction = true; yes.keyEquivalent = ""; no.keyEquivalent = "\r" }
+        let (alert, no) = alert(message, detail, button, isDangerous)
         let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.keyCode == 53, event.window === alert.window else { return event }
             no.performClick(nil)
@@ -63,5 +60,14 @@ struct InstanceLock {
         defer { if let escape { NSEvent.removeMonitor(escape) } }
         window.deminiaturize(nil)
         return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+    static func alert(_ message: String, _ detail: String, _ button: String, _ isDangerous: Bool) -> (NSAlert, cancel: NSButton) {
+        let alert = NSAlert()
+        alert.messageText = message; alert.informativeText = detail
+        let yes = alert.addButton(withTitle: button), no = alert.addButton(withTitle: "Cancel")
+        if isDangerous { alert.alertStyle = .warning; yes.hasDestructiveAction = true; yes.keyEquivalent = ""; no.keyEquivalent = "\r" }
+        // Otherwise ⌘Q, the Dock's Quit and logging out do nothing while the question is open.
+        alert.window.preventsApplicationTerminationWhenModal = false
+        return (alert, no)
     }
 }

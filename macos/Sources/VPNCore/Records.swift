@@ -56,5 +56,14 @@ public struct Records: Equatable, Sendable {
         return found
     }
 
-    public static func interfaceIsUp(_ name: String) -> Bool { if_nametoindex(name) != 0 }
+    /// Up and with an address. It exists a little earlier, while the helper is still setting it up.
+    public static func interfaceIsUp(_ name: String) -> Bool {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return false }
+        defer { freeifaddrs(first) }
+        return sequence(first: first) { $0?.pointee.ifa_next }.contains { entry in
+            guard let entry = entry?.pointee, let address = entry.ifa_addr, String(cString: entry.ifa_name) == name else { return false }
+            return entry.ifa_flags & UInt32(IFF_UP) != 0 && [AF_INET, AF_INET6].contains(Int32(address.pointee.sa_family))
+        }
+    }
 }

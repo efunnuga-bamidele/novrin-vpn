@@ -98,6 +98,17 @@ let secret = String(repeating: "P", count: 42) + "A="
     #expect(throws: Refusal.self) { try store.read("../settings") }
 }
 
+@Test func importsAtTheSameTimeLoseNothing() async throws {
+    let place = Scratch(), keys = Keys(), store = ProfileStore(folder: AppFolder(url: place.url), vault: keys.vault)
+    try store.add("first", conf) // makes the key
+    let added = await withTaskGroup(of: Bool.self) { group in
+        for i in 0..<40 { group.addTask { (try? store.add(i % 2 == 0 ? "same" : "p\(i)", conf)) != nil } }
+        return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+    }
+    #expect(added == 21, "one of the same name")
+    #expect(store.list().count == 22 && store.list().allSatisfy { !$0.server.isEmpty })
+}
+
 @Test func aLostIndexOrKeyLosesNoFile() throws {
     let place = Scratch(), keys = Keys(), store = ProfileStore(folder: AppFolder(url: place.url), vault: keys.vault)
     try store.add("home", conf); try store.add("work", conf)
@@ -131,6 +142,10 @@ let secret = String(repeating: "P", count: 42) + "A="
     #expect(try store.read("work") == Profile(conf))
     #expect(throws: Vault.damaged) { try store.read("broken") }
     #expect(try Data(contentsOf: place.url.appending(path: "home.conf.enc")) == old, "the old file stays for the older version")
+    // Imported again in the older version: that one counts
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: place.url.appending(path: "home.conf.enc").path)
+    #expect(store.isFromEarlier("home"))
+    #expect(throws: Vault.damaged) { try store.read("home") }
     try store.remove("home")
     #expect(!FileManager.default.fileExists(atPath: place.url.appending(path: "home.conf.enc").path))
 }

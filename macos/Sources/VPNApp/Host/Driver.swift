@@ -42,6 +42,7 @@ import VPNCore
         case "size": let n = rest.split(separator: " ").compactMap { Double($0) }; if n.count == 2 { app.window?.setContentSize(NSSize(width: n[0], height: n[1])) }
         case "answer": app.window?.attachedSheet.map { app.window?.endSheet($0, returnCode: rest == "yes" ? .alertFirstButtonReturn : .alertSecondButtonReturn) }
         case "quit": app.quit()
+        case "command-q": RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.mainMenu?.items.first?.submenu?.items.last.map { _ = NSApp.sendAction($0.action!, to: $0.target, from: $0) } } }
         default: break
         }
         later { try? await Task.sleep(for: .milliseconds(400)) }

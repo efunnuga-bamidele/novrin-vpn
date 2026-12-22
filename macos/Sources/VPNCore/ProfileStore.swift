@@ -4,7 +4,8 @@ import NovrinKit
 /// Imported profiles, each locked in its own file. index.json keeps each one's server, and no key.
 ///
 /// Versions before 2.2 wrote NAME.conf.enc, locked with a key of their own. Those are listed too, and are moved over the
-/// first time one is needed. The old file stays until the profile is removed, so going back to an older version works.
+/// first time one is needed. The old file stays until the profile is removed, so going back to an older version works;
+/// one imported there again is newer than ours, and is moved over again.
 public struct ProfileStore: Sendable {
     public struct Entry: Equatable, Sendable, Identifiable {
         public let name, server: String
@@ -16,6 +17,7 @@ public struct ProfileStore: Sendable {
     let folder: AppFolder, vault: Vault
     public init(folder: AppFolder, vault: Vault) { self.folder = folder; self.vault = vault }
 
+    private static let changing = NSLock()
     private static let new = ".profile", old = ".conf.enc", index = "index.json"
     private func has(_ name: String, _ ending: String) -> Bool { FileManager.default.fileExists(atPath: folder.file(name + ending).path) }
 
@@ -46,11 +48,13 @@ public struct ProfileStore: Sendable {
     @discardableResult public func add(_ name: String, _ text: String) throws -> Entry {
         guard Shape.name.matches(name) else { throw Refusal("A profile name is 1-48 letters, digits, _ . or -, not starting with . or -.") }
         let profile = try Profile(text)
+        // First, because macOS may ask about the Keychain; nothing may change between the check and the writing.
+        let sealed = try vault.seal(text, name: name)
+        Self.changing.lock(); defer { Self.changing.unlock() }
         // The Mac's disk takes "Home" and "home" for the same file.
         if let there = list().first(where: { $0.name.lowercased() == name.lowercased() }) { throw Refusal("A profile named \(there.name) already exists. Remove it first, or rename the file.") }
         var servers = servers()
         servers[name] = Info(endpoint: profile.server)
-        let sealed = try vault.seal(text, name: name)
         try write(servers)
         try folder.write(sealed, to: name + Self.new)
         return Entry(name: name, server: profile.server)
@@ -59,12 +63,13 @@ public struct ProfileStore: Sendable {
     public func read(_ name: String) throws -> Profile {
         guard Shape.name.matches(name), has(name, Self.new) || has(name, Self.old) else { throw Refusal("There is no profile named \(name).") }
         // It could not be brought over from the earlier version.
-        guard has(name, Self.new) else { throw Vault.damaged }
+        guard !isFromEarlier(name) else { throw Vault.damaged }
         return try Profile(try vault.open(try Data(contentsOf: folder.file(name + Self.new)), name: name))
     }
 
     public func remove(_ name: String) throws {
         guard Shape.name.matches(name), has(name, Self.new) || has(name, Self.old) else { throw Refusal("There is no profile named \(name).") }
+        Self.changing.lock(); defer { Self.changing.unlock() }
         for ending in [Self.new, Self.old] where has(name, ending) { try FileManager.default.removeItem(at: folder.file(name + ending)) }
         var servers = servers()
         servers[name] = nil
@@ -73,7 +78,11 @@ public struct ProfileStore: Sendable {
 
     // MARK: From the earlier version
 
-    public func isFromEarlier(_ name: String) -> Bool { Shape.name.matches(name) && !has(name, Self.new) && has(name, Self.old) }
+    public func isFromEarlier(_ name: String) -> Bool {
+        guard Shape.name.matches(name), let old = written(name, Self.old) else { return false }
+        return written(name, Self.new).map { $0 < old } ?? true
+    }
+    private func written(_ name: String, _ ending: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: folder.file(name + ending).path))?[.modificationDate] as? Date }
     /// Moves every profile of the earlier version over, so its key is asked for only once. One that is damaged is left as it is.
     public func bringOver() throws {
         let names = list().map(\.name).filter(isFromEarlier)

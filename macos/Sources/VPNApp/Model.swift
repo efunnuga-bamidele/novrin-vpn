@@ -125,8 +125,9 @@ struct Note: Equatable, Identifiable { let id = UUID(); let text: String, isProb
     /// A file only this user can read, gone again as soon as the helper is done with it.
     private func withPrivateFile(_ name: String, _ text: String, _ use: (String) async throws -> Void) async throws {
         let run = folder.folder("run")
+        // The whole folder: a write that failed halfway leaves a file of another name.
+        defer { try? FileManager.default.removeItem(at: run.url) }
         try run.write(Data(text.utf8), to: name)
-        defer { try? FileManager.default.removeItem(at: run.file(name)) }
         try await use(run.file(name).path)
     }
 
