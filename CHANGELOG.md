@@ -8,6 +8,8 @@
   - Your profiles, settings and a connected tunnel carry over. The first time you connect, macOS asks for your
     Mac password once, so the app can read the earlier version's key: choose Always Allow.
   - Quitting while a change is under way finishes the change first.
+  - The files that run with administrator rights are checked against fingerprints inside the signed app, so another
+    program can't swap them.
   - A profile whose name differs only in capitals from a saved one is refused instead of replacing it.
 
 ## 2.1.0

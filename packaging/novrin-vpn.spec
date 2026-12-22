@@ -121,6 +121,9 @@ fi
 %{plasmoiddir}/metadata.json
 
 %changelog
+* Tue Dec 22 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.2.0-1
+- No Linux change; the Mac app is rebuilt in native Swift
+
 * Mon Dec 21 2026 Bamidele Efunnuga <bamideleefunnuga9@gmail.com> - 2.1.0-1
 - Novrin VPN for Mac (Apple Silicon), with the kill switch
 

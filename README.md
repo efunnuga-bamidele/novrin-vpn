@@ -100,6 +100,13 @@ node --test test/*.test.js            # the root helper, with stand-ins for ever
 scripts/build-app.sh --dmg            # .build/app/novrin-vpn-X.Y.Z-arm64.dmg
 ```
 
+A release: push the tag, wait until GitHub has made the release, then add the signed `.dmg` from the Mac that holds the
+signing identity:
+
+```
+NOVRIN_SIGN=IDENTITY macos/scripts/attach-to-release.sh
+```
+
 A debug build works only on a made-up home folder (`NOVRIN_VPN_TRIAL_HOME`), so trying one never
 touches this Mac's network.
 

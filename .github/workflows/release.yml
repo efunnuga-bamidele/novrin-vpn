@@ -177,21 +177,16 @@ jobs:
           git -C ../novrin-kit checkout --detach 7b2c7011645ba85e0b883d45fb2cc3dd92cd6f44
       - name: Install wireguard-tools
         run: brew install wireguard-tools
-      - name: Install, test, build the dmg
+      # Only a check: the .dmg people get is signed and added afterwards with macos/scripts/attach-to-release.sh.
+      - name: Test, and build the app
         run: |
           node --test test/*.test.js
           scripts/test.sh
           scripts/prepare-mac.sh
-          scripts/build-app.sh --dmg
+          scripts/build-app.sh
       - name: Verify the app signature
         working-directory: .
         run: codesign --verify --deep --strict "macos/.build/app/Novrin VPN.app"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: novrin-vpn-dmg
-          path: macos/.build/app/*.dmg
-          include-hidden-files: true
-          if-no-files-found: error
 
   release:
     needs: [test, rpm, android, macos]
@@ -208,10 +203,6 @@ jobs:
         with:
           name: novrin-vpn-apk
           path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: novrin-vpn-dmg
-          path: dist
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -220,13 +211,12 @@ jobs:
           version="$(cat VERSION)"
           rpm="novrin-vpn-${version}-1.noarch.rpm"
           apk="novrin-vpn-${version}.apk"
-          dmg="novrin-vpn-${version}-arm64.dmg"
           awk -v v="${version}" '$0 == "## " v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/notes.md
           [[ -s dist/notes.md ]] || { echo "::error::CHANGELOG.md has no '## ${version}' section"; exit 1; }
           {
             printf '\nSHA-256:\n\n```\n'
-            (cd dist && sha256sum "${rpm}" "${apk}" "${dmg}")
+            (cd dist && sha256sum "${rpm}" "${apk}")
             printf '```\n'
           } >> dist/notes.md
-          gh release create "${TAG}" "dist/${rpm}" "dist/${apk}" "dist/${dmg}" \
+          gh release create "${TAG}" "dist/${rpm}" "dist/${apk}" \
             --repo "${GITHUB_REPOSITORY}" --title "Novrin VPN ${version}" --notes-file dist/notes.md
